@@ -1,0 +1,641 @@
+/**
+ * Test Builder module:
+ * - Mock (45 questions with Milliy Sertifikat sequence) or Practice (10-30 questions)
+ * - Sequential question constructor with template selector OR .txt file import
+ * - Duration selector + submission to admin moderation
+ */
+function renderTestBuilder(rootEl, onDone) {
+  const state = {
+    step: "setup", // "setup" | "questions"
+    title: "",
+    subject: "Tarix",
+    description: "",
+    mode: "practice", // "mock" | "practice"
+    targetCount: 10,
+    durationMinutes: 30,
+    creationMethod: "manual", // "manual" | "txt"
+    questions: [],
+    currentIndex: 0
+  };
+
+  function initQuestionsForMode() {
+    if (state.mode === "mock") {
+      state.targetCount = 45;
+      state.questions = MOCK_BLUEPRINT.map(slot =>
+        createEmptyQuestion(slot.order_num, slot.q_type, slot.points, {
+          points_a: slot.points_a,
+          points_b: slot.points_b
+        })
+      );
+      if (state.durationMinutes < 60) state.durationMinutes = 120;
+    } else {
+      const n = Math.min(30, Math.max(10, Number(state.targetCount) || 10));
+      state.targetCount = n;
+      state.questions = Array.from({ length: n }, (_, i) => createEmptyQuestion(i + 1, "single", 1.3));
+    }
+    state.currentIndex = 0;
+  }
+
+  function isQuestionFilled(q) {
+    if (!q.payload || !q.payload.prompt || !q.payload.prompt.trim()) return false;
+    if (q.q_type === "open_ab") {
+      return (q.answer.accepted_a || []).length > 0 && (q.answer.accepted_b || []).length > 0;
+    }
+    const opts = q.payload.options || {};
+    const validOpts = Object.values(opts).filter(v => String(v || "").trim().length > 0);
+    return validOpts.length >= 2 && Boolean(q.answer.correct);
+  }
+
+  function render() {
+    if (state.step === "setup") {
+      renderSetup();
+    } else {
+      renderQuestionsEditor();
+    }
+  }
+
+  function renderSetup() {
+    const durations = [15, 30, 45, 60, 90, 120];
+    rootEl.innerHTML = `
+      <div class="card">
+        <div class="test-card-head">
+          <h2 style="margin:0;font-size:18px;">➕ Yangi test yaratish</h2>
+          <button class="btn btn-secondary btn-sm" id="bCancel">Orqaga</button>
+        </div>
+        <p style="margin:6px 0 14px;font-size:13px;color:var(--hint);">
+          Yaratilgan test adminga yuboriladi. Admin tasdiqlaganidan so'ng barcha foydalanuvchilarga ko'rinadi.
+        </p>
+
+        <div class="field-group">
+          <label class="field-label">Test nomi *</label>
+          <input class="input" id="bTitle" placeholder="Masalan: Tarix Milliy Sertifikat #1" value="${esc(state.title)}" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Fan</label>
+          <input class="input" id="bSubject" placeholder="Tarix" value="${esc(state.subject)}" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Qisqacha izoh (ixtiyoriy)</label>
+          <input class="input" id="bDesc" placeholder="Mavzu yoki yo'nalish..." value="${esc(state.description)}" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Test turi</label>
+          <div class="btn-row">
+            <button type="button" class="chip ${state.mode === "mock" ? "active" : ""}" data-mode="mock">
+              🎯 Sinov testi (Mock — 45 savol)
+            </button>
+            <button type="button" class="chip ${state.mode === "practice" ? "active" : ""}" data-mode="practice">
+              📚 Tayyorgarlik testi (10–30 savol)
+            </button>
+          </div>
+        </div>
+
+        <div class="field-group ${state.mode === "mock" ? "hidden" : ""}" id="practiceCountWrap">
+          <label class="field-label">Savollar soni (10–30): <b id="countLbl">${state.targetCount}</b> ta</label>
+          <input type="range" min="10" max="30" value="${state.targetCount}" id="bCountRange" style="width:100%;" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Test vaqti (daqiqa)</label>
+          <div class="duration-chips">
+            ${durations.map(d => `<button type="button" class="chip ${state.durationMinutes === d ? "active" : ""}" data-dur="${d}">${d} daq</button>`).join("")}
+            <input type="number" min="5" max="240" id="bDurCustom" class="input" style="width:96px;padding:6px 10px;" value="${state.durationMinutes}" />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Savollarni kiritish usuli</label>
+          <div class="btn-row">
+            <button type="button" class="chip ${state.creationMethod === "manual" ? "active" : ""}" data-method="manual">
+              ✍️ Ketma-ket qolip bilan tuzish
+            </button>
+            <button type="button" class="chip ${state.creationMethod === "txt" ? "active" : ""}" data-method="txt">
+              📄 .txt fayldan yuklash
+            </button>
+          </div>
+        </div>
+
+        <div id="txtUploadBox" class="card ${state.creationMethod === "txt" ? "" : "hidden"}" style="background:color-mix(in srgb,var(--bg) 50%,var(--bg-sec));margin-top:8px;">
+          <div style="font-size:13px;font-weight:600;margin-bottom:8px;">📄 .txt fayl tanlang</div>
+          <p style="font-size:12px;color:var(--hint);margin-top:0;">
+            Faylda savollar Milliy Sertifikat qoliplari yoki oddiy ABCD / ++++ formatida bo'lishi mumkin.
+          </p>
+          <div class="btn-row" style="margin-bottom:10px;">
+            <a class="btn btn-secondary btn-sm" href="${API_BASE}/api/templates/sample-txt" download="namuna_test.txt">⬇️ Namuna .txt yuklab olish</a>
+          </div>
+          <input type="file" id="bTxtFile" accept=".txt" class="input" />
+        </div>
+
+        <div class="btn-row" style="margin-top:16px;">
+          <button class="btn btn-primary" id="bNextStep" style="width:100%;">Davom etish ➡️</button>
+        </div>
+      </div>
+    `;
+
+    rootEl.querySelector("#bCancel").onclick = () => onDone(false);
+
+    rootEl.querySelectorAll("[data-mode]").forEach(btn => {
+      btn.onclick = () => {
+        state.title = rootEl.querySelector("#bTitle").value;
+        state.subject = rootEl.querySelector("#bSubject").value;
+        state.description = rootEl.querySelector("#bDesc").value;
+        state.mode = btn.dataset.mode;
+        if (state.mode === "mock" && state.durationMinutes < 60) state.durationMinutes = 120;
+        renderSetup();
+      };
+    });
+
+    const rangeEl = rootEl.querySelector("#bCountRange");
+    if (rangeEl) {
+      rangeEl.oninput = () => {
+        state.targetCount = Number(rangeEl.value);
+        rootEl.querySelector("#countLbl").textContent = state.targetCount;
+      };
+    }
+
+    rootEl.querySelectorAll("[data-dur]").forEach(btn => {
+      btn.onclick = () => {
+        state.durationMinutes = Number(btn.dataset.dur);
+        rootEl.querySelector("#bDurCustom").value = state.durationMinutes;
+        rootEl.querySelectorAll("[data-dur]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+      };
+    });
+
+    rootEl.querySelector("#bDurCustom").oninput = e => {
+      state.durationMinutes = Number(e.target.value) || 30;
+    };
+
+    rootEl.querySelectorAll("[data-method]").forEach(btn => {
+      btn.onclick = () => {
+        state.title = rootEl.querySelector("#bTitle").value;
+        state.subject = rootEl.querySelector("#bSubject").value;
+        state.description = rootEl.querySelector("#bDesc").value;
+        state.creationMethod = btn.dataset.method;
+        renderSetup();
+      };
+    });
+
+    rootEl.querySelector("#bNextStep").onclick = async () => {
+      state.title = rootEl.querySelector("#bTitle").value.trim();
+      state.subject = rootEl.querySelector("#bSubject").value.trim() || "Tarix";
+      state.description = rootEl.querySelector("#bDesc").value.trim();
+      state.durationMinutes = Math.min(240, Math.max(5, Number(rootEl.querySelector("#bDurCustom").value) || 30));
+
+      if (state.title.length < 2) {
+        showToast("Iltimos, test nomini kiriting.");
+        return;
+      }
+
+      if (state.creationMethod === "txt") {
+        const fileInput = rootEl.querySelector("#bTxtFile");
+        if (!fileInput.files || !fileInput.files[0]) {
+          showToast("Avval .txt fayl tanlang.");
+          return;
+        }
+        const fd = new FormData();
+        fd.append("file", fileInput.files[0]);
+        try {
+          const res = await apiRequest("/api/parse-txt", { method: "POST", body: fd });
+          const parsed = res.questions || [];
+          if (state.mode === "mock" && parsed.length !== 45) {
+            showToast(`Mock test uchun faylda aynan 45 ta savol bo'lishi kerak (hozir ${parsed.length} ta).`);
+            return;
+          }
+          if (state.mode === "practice" && (parsed.length < 10 || parsed.length > 30)) {
+            showToast(`Tayyorgarlik testi uchun faylda 10–30 ta savol bo'lishi kerak (hozir ${parsed.length} ta).`);
+            return;
+          }
+          state.questions = parsed;
+          state.targetCount = parsed.length;
+          state.currentIndex = 0;
+          state.step = "questions";
+          showToast(`✅ ${parsed.length} ta savol fayldan yuklandi!`);
+          render();
+        } catch (err) {
+          showToast("❌ " + err.message);
+        }
+      } else {
+        initQuestionsForMode();
+        state.step = "questions";
+        render();
+      }
+    };
+  }
+
+  function saveCurrentFormToState() {
+    const q = state.questions[state.currentIndex];
+    if (!q) return;
+
+    const promptEl = rootEl.querySelector("#qPromptInput");
+    if (promptEl) q.payload.prompt = promptEl.value;
+
+    const ptsEl = rootEl.querySelector("#qPointsInput");
+    if (ptsEl && q.q_type !== "open_ab") {
+      q.points = Number(ptsEl.value) || 1.3;
+    }
+
+    if (q.q_type === "chronology" || q.q_type === "multi_select" || q.q_type === "map_image") {
+      const itemsEl = rootEl.querySelector("#qItemsArea");
+      if (itemsEl) {
+        q.payload.items = itemsEl.value.split("\n").map(s => s.trim()).filter(Boolean);
+      }
+    }
+
+    if (q.q_type === "matching") {
+      const leftEl = rootEl.querySelector("#qLeftArea");
+      const rightEl = rootEl.querySelector("#qRightArea");
+      if (leftEl) {
+        q.payload.left_items = leftEl.value.split("\n").filter(Boolean).map((ln, idx) => {
+          const m = ln.match(/^([A-Za-z0-9IVXivx]+)[)\.]\s*(.+)$/);
+          return m ? { key: m[1], text: m[2] } : { key: String(idx + 1), text: ln.trim() };
+        });
+      }
+      if (rightEl) {
+        q.payload.right_items = rightEl.value.split("\n").filter(Boolean).map((ln, idx) => {
+          const m = ln.match(/^([A-Za-z0-9]+)[)\.]\s*(.+)$/);
+          return m ? { key: m[1], text: m[2] } : { key: String.fromCharCode(97 + idx), text: ln.trim() };
+        });
+      }
+    }
+
+    if (q.q_type === "table_match" || q.q_type === "matrix_fill") {
+      const hdrEl = rootEl.querySelector("#qTableHeaders");
+      const rowsEl = rootEl.querySelector("#qTableRows");
+      if (hdrEl) q.payload.headers = hdrEl.value.split("|").map(s => s.trim()).filter(Boolean);
+      if (rowsEl) {
+        q.payload.rows = rowsEl.value.split("\n").filter(Boolean).map(r => r.split("|").map(c => c.trim()));
+      }
+      if (q.q_type === "matrix_fill") {
+        const cluesEl = rootEl.querySelector("#qCluesArea");
+        if (cluesEl) q.payload.clues = cluesEl.value.split("\n").map(s => s.trim()).filter(Boolean);
+      }
+    }
+
+    if (q.q_type === "venn") {
+      q.payload.left_label = rootEl.querySelector("#qVennLeft")?.value.trim() || "I";
+      q.payload.right_label = rootEl.querySelector("#qVennRight")?.value.trim() || "II";
+      const vItems = rootEl.querySelector("#qVennItems")?.value || "";
+      q.payload.items = vItems.split("\n").filter(Boolean).map((ln, idx) => {
+        const m = ln.match(/^([a-zA-Z0-9]+)[)\.]\s*(.+)$/);
+        return m ? { key: m[1], text: m[2] } : { key: String.fromCharCode(97 + idx), text: ln.trim() };
+      });
+    }
+
+    if (q.q_type === "triple_match") {
+      q.payload.group1 = (rootEl.querySelector("#qTri1")?.value || "").split("\n").filter(Boolean);
+      q.payload.group2 = (rootEl.querySelector("#qTri2")?.value || "").split("\n").filter(Boolean);
+      q.payload.group3 = (rootEl.querySelector("#qTri3")?.value || "").split("\n").filter(Boolean);
+    }
+
+    if (q.q_type === "open_ab") {
+      const subAPrompt = rootEl.querySelector("#qSubAPrompt")?.value || "a)";
+      const subBPrompt = rootEl.querySelector("#qSubBPrompt")?.value || "b)";
+      const ptsA = Number(rootEl.querySelector("#qPtsA")?.value) || 1.1;
+      const ptsB = Number(rootEl.querySelector("#qPtsB")?.value) || 1.1;
+      const ansA = (rootEl.querySelector("#qAnsA")?.value || "").split("|").map(s => s.trim()).filter(Boolean);
+      const ansB = (rootEl.querySelector("#qAnsB")?.value || "").split("|").map(s => s.trim()).filter(Boolean);
+      q.payload.sub_a = { prompt: subAPrompt, points: ptsA };
+      q.payload.sub_b = { prompt: subBPrompt, points: ptsB };
+      q.points = Number((ptsA + ptsB).toFixed(2));
+      q.answer = { accepted_a: ansA, accepted_b: ansB };
+    } else {
+      const opts = {};
+      rootEl.querySelectorAll("[data-opt-key]").forEach(inp => {
+        const k = inp.dataset.optKey;
+        const v = inp.value.trim();
+        if (v) opts[k] = v;
+      });
+      q.payload.options = opts;
+      const corrEl = rootEl.querySelector("#qCorrectSelect");
+      if (corrEl) q.answer = { correct: corrEl.value };
+    }
+  }
+
+  function renderTypeSpecificFields(q) {
+    const p = q.payload || {};
+    let html = "";
+
+    if (q.q_type === "map_image") {
+      html += `
+        <div class="field-group">
+          <label class="field-label">Xarita yoki rasm yuklash</label>
+          <input type="file" id="qMapFile" accept="image/*" class="input" />
+          ${p.image_url ? `<img src="${esc(resolveMediaUrl(p.image_url))}" class="q-img" style="margin-top:8px;" />` : ""}
+        </div>
+      `;
+    }
+
+    if (q.q_type === "chronology" || q.q_type === "multi_select" || q.q_type === "map_image") {
+      html += `
+        <div class="field-group">
+          <label class="field-label">Raqamlangan bandlar (har qatorda bittadan)</label>
+          <textarea class="textarea" id="qItemsArea">${esc((p.items || []).join("\n"))}</textarea>
+        </div>
+      `;
+    }
+
+    if (q.q_type === "matching") {
+      const leftStr = (p.left_items || []).map(x => `${x.key}) ${x.text}`).join("\n");
+      const rightStr = (p.right_items || []).map(x => `${x.key}) ${x.text}`).join("\n");
+      html += `
+        <div class="match-grid">
+          <div class="field-group">
+            <label class="field-label">Chap ustun (I..IV)</label>
+            <textarea class="textarea" id="qLeftArea">${esc(leftStr)}</textarea>
+          </div>
+          <div class="field-group">
+            <label class="field-label">O'ng ustun (a..f)</label>
+            <textarea class="textarea" id="qRightArea">${esc(rightStr)}</textarea>
+          </div>
+        </div>
+      `;
+    }
+
+    if (q.q_type === "table_match" || q.q_type === "matrix_fill") {
+      const hdrStr = (p.headers || ["№", "Voqea", "Natija"]).join(" | ");
+      const rowsStr = (p.rows || []).map(r => r.join(" | ")).join("\n");
+      html += `
+        <div class="field-group">
+          <label class="field-label">Jadval ustunlari (| bilan ajrating)</label>
+          <input class="input" id="qTableHeaders" value="${esc(hdrStr)}" />
+        </div>
+        <div class="field-group">
+          <label class="field-label">Jadval qatorlari (ustunlar | bilan, har qator yangi satrda)</label>
+          <textarea class="textarea" id="qTableRows">${esc(rowsStr)}</textarea>
+        </div>
+      `;
+      if (q.q_type === "matrix_fill") {
+        html += `
+          <div class="field-group">
+            <label class="field-label">Ma'lumotlar ro'yxati (1..N)</label>
+            <textarea class="textarea" id="qCluesArea">${esc((p.clues || []).join("\n"))}</textarea>
+          </div>
+        `;
+      }
+    }
+
+    if (q.q_type === "venn") {
+      const vStr = (p.items || []).map(x => `${x.key}) ${x.text}`).join("\n");
+      html += `
+        <div class="match-grid">
+          <div class="field-group">
+            <label class="field-label">Chap doira nomi (I)</label>
+            <input class="input" id="qVennLeft" value="${esc(p.left_label || "")}" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">O'ng doira nomi (II)</label>
+            <input class="input" id="qVennRight" value="${esc(p.right_label || "")}" />
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Harfli ma'lumotlar (a..j)</label>
+          <textarea class="textarea" id="qVennItems">${esc(vStr)}</textarea>
+        </div>
+      `;
+    }
+
+    if (q.q_type === "triple_match") {
+      html += `
+        <div class="field-group">
+          <label class="field-label">1-guruh (I..IV)</label>
+          <textarea class="textarea" id="qTri1">${esc((p.group1 || []).join("\n"))}</textarea>
+        </div>
+        <div class="field-group">
+          <label class="field-label">2-guruh (a..d)</label>
+          <textarea class="textarea" id="qTri2">${esc((p.group2 || []).join("\n"))}</textarea>
+        </div>
+        <div class="field-group">
+          <label class="field-label">3-guruh (1..4)</label>
+          <textarea class="textarea" id="qTri3">${esc((p.group3 || []).join("\n"))}</textarea>
+        </div>
+      `;
+    }
+
+    if (q.q_type === "open_ab") {
+      const subA = p.sub_a || { prompt: "a) ", points: 1.1 };
+      const subB = p.sub_b || { prompt: "b) ", points: 1.1 };
+      const ansA = (q.answer.accepted_a || []).join(" | ");
+      const ansB = (q.answer.accepted_b || []).join(" | ");
+      html += `
+        <div class="card" style="background:color-mix(in srgb,var(--bg) 50%,var(--bg-sec));margin-top:8px;">
+          <div class="field-group">
+            <label class="field-label">a) sub-savol matni</label>
+            <input class="input" id="qSubAPrompt" value="${esc(subA.prompt)}" />
+          </div>
+          <div class="match-grid">
+            <div class="field-group">
+              <label class="field-label">a) to'g'ri javoblar (| bilan)</label>
+              <input class="input" id="qAnsA" placeholder="Masalan: Usmon I | Usmon" value="${esc(ansA)}" />
+            </div>
+            <div class="field-group">
+              <label class="field-label">a) ball</label>
+              <input type="number" step="0.1" class="input" id="qPtsA" value="${subA.points}" />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label">b) sub-savol matni</label>
+            <input class="input" id="qSubBPrompt" value="${esc(subB.prompt)}" />
+          </div>
+          <div class="match-grid">
+            <div class="field-group">
+              <label class="field-label">b) to'g'ri javoblar (| bilan)</label>
+              <input class="input" id="qAnsB" placeholder="Masalan: XVI asr | 16-asr" value="${esc(ansB)}" />
+            </div>
+            <div class="field-group">
+              <label class="field-label">b) ball</label>
+              <input type="number" step="0.1" class="input" id="qPtsB" value="${subB.points}" />
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      const keys = q.q_type === "bank_group" ? ["A", "B", "C", "D", "E", "F"] : ["A", "B", "C", "D"];
+      const opts = p.options || {};
+      const curr = q.answer?.correct || "A";
+      html += `
+        <div class="field-group">
+          <label class="field-label">Javob variantlari</label>
+          ${keys.map(k => `
+            <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
+              <span class="opt-key">${k}</span>
+              <input class="input" data-opt-key="${k}" placeholder="${k} varianti..." value="${esc(opts[k] || "")}" />
+            </div>
+          `).join("")}
+        </div>
+        <div class="match-grid">
+          <div class="field-group">
+            <label class="field-label">To'g'ri javob</label>
+            <select class="select" id="qCorrectSelect">
+              ${keys.map(k => `<option value="${k}" ${curr === k ? "selected" : ""}>${k}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Ball</label>
+            <input type="number" step="0.1" class="input" id="qPointsInput" value="${q.points}" />
+          </div>
+        </div>
+      `;
+    }
+    return html;
+  }
+
+  function renderQuestionsEditor() {
+    const q = state.questions[state.currentIndex];
+    const slotInfo = state.mode === "mock" ? MOCK_BLUEPRINT[state.currentIndex] : null;
+    const filledCount = state.questions.filter(isQuestionFilled).length;
+
+    rootEl.innerHTML = `
+      <div class="card">
+        <div class="test-card-head">
+          <div>
+            <div style="font-size:15px;font-weight:800;">${esc(state.title)}</div>
+            <div style="font-size:12px;color:var(--hint);">
+              ${state.mode === "mock" ? "Sinov (Mock)" : "Tayyorgarlik"} • ${filledCount}/${state.questions.length} to'ldirildi • ⏱ ${state.durationMinutes} daq
+            </div>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="qBackSetup">⚙️ Sozlash</button>
+        </div>
+
+        <div class="palette" style="margin-top:12px;max-height:118px;overflow-y:auto;">
+          ${state.questions.map((item, idx) => `
+            <button type="button" class="pal-dot ${idx === state.currentIndex ? "current" : (isQuestionFilled(item) ? "answered" : "")}" data-qidx="${idx}">
+              ${idx + 1}
+            </button>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="test-card-head" style="margin-bottom:10px;">
+          <div>
+            <span class="badge">${state.currentIndex + 1}-savol</span>
+            ${slotInfo ? `<span class="badge neutral">${esc(slotInfo.hint)}</span>` : ""}
+          </div>
+          <span class="badge green">${q.points} ball</span>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Savol tuzilishi (qolip)</label>
+          <select class="select" id="qTypeSelect">
+            ${QUESTION_TYPES.map(t => `<option value="${t.key}" ${q.q_type === t.key ? "selected" : ""}>${esc(t.label)}</option>`).join("")}
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Savol matni *</label>
+          <textarea class="textarea" id="qPromptInput" placeholder="Savol matnini kiriting...">${esc(q.payload.prompt || "")}</textarea>
+        </div>
+
+        ${renderTypeSpecificFields(q)}
+
+        <div class="btn-row" style="justify-content:space-between;margin-top:14px;">
+          <button class="btn btn-secondary" id="qPrev" ${state.currentIndex === 0 ? "disabled" : ""}>⬅️ Oldingi</button>
+          <button class="btn btn-secondary" id="qNext" ${state.currentIndex === state.questions.length - 1 ? "disabled" : ""}>Keyingi ➡️</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <button class="btn btn-success" id="qSubmitTest" style="width:100%;">
+          🚀 Testni yaratish va Adminga yuborish (${filledCount}/${state.questions.length})
+        </button>
+      </div>
+    `;
+
+    rootEl.querySelector("#qBackSetup").onclick = () => {
+      saveCurrentFormToState();
+      state.step = "setup";
+      render();
+    };
+
+    rootEl.querySelectorAll("[data-qidx]").forEach(btn => {
+      btn.onclick = () => {
+        saveCurrentFormToState();
+        state.currentIndex = Number(btn.dataset.qidx);
+        render();
+      };
+    });
+
+    rootEl.querySelector("#qTypeSelect").onchange = e => {
+      const prevPrompt = rootEl.querySelector("#qPromptInput").value;
+      const newType = e.target.value;
+      const replacement = createEmptyQuestion(state.currentIndex + 1, newType);
+      replacement.payload.prompt = prevPrompt;
+      state.questions[state.currentIndex] = replacement;
+      render();
+    };
+
+    const mapInput = rootEl.querySelector("#qMapFile");
+    if (mapInput) {
+      mapInput.onchange = async () => {
+        if (!mapInput.files || !mapInput.files[0]) return;
+        const fd = new FormData();
+        fd.append("file", mapInput.files[0]);
+        try {
+          const res = await apiRequest("/api/upload-image", { method: "POST", body: fd });
+          q.payload.image_url = res.url;
+          showToast("✅ Rasm yuklandi");
+          render();
+        } catch (err) {
+          showToast("❌ " + err.message);
+        }
+      };
+    }
+
+    rootEl.querySelector("#qPrev").onclick = () => {
+      saveCurrentFormToState();
+      if (state.currentIndex > 0) state.currentIndex--;
+      render();
+    };
+
+    rootEl.querySelector("#qNext").onclick = () => {
+      saveCurrentFormToState();
+      if (state.currentIndex < state.questions.length - 1) state.currentIndex++;
+      render();
+    };
+
+    rootEl.querySelector("#qSubmitTest").onclick = async () => {
+      saveCurrentFormToState();
+      const missing = state.questions
+        .map((it, idx) => (!isQuestionFilled(it) ? idx + 1 : null))
+        .filter(Boolean);
+
+      if (missing.length > 0) {
+        showToast(`⚠️ To'ldirilmagan savollar: ${missing.slice(0, 6).join(", ")}${missing.length > 6 ? "..." : ""}`);
+        state.currentIndex = missing[0] - 1;
+        render();
+        return;
+      }
+
+      const btn = rootEl.querySelector("#qSubmitTest");
+      btn.disabled = true;
+      btn.textContent = "Yuborilmoqda...";
+
+      try {
+        const res = await apiRequest("/api/tests", {
+          method: "POST",
+          body: JSON.stringify({
+            title: state.title,
+            subject: state.subject,
+            description: state.description,
+            mode: state.mode,
+            duration_minutes: state.durationMinutes,
+            questions: state.questions
+          })
+        });
+        showToast("✅ " + res.message);
+        onDone(true);
+      } catch (err) {
+        showToast("❌ " + err.message);
+        btn.disabled = false;
+        btn.textContent = `🚀 Testni yaratish va Adminga yuborish`;
+      }
+    };
+  }
+
+  render();
+}

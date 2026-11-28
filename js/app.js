@@ -1,0 +1,533 @@
+/**
+ * Main Telegram Mini App controller:
+ * - Home: Testlar list (filter/search) + bottom "Test qo'shish" button
+ * - Test Runner: Modern timed exam UI with palette & auto-submit
+ * - Results & Breakdown
+ * - My Tests (pending/approved/draft) & History
+ */
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) {
+  tg.ready();
+  tg.expand();
+}
+
+const mainView = document.getElementById("mainView");
+const bottomBar = document.getElementById("bottomBar");
+const userSubtitle = document.getElementById("userSubtitle");
+const modalBackdrop = document.getElementById("modalBackdrop");
+const modalTitle = document.getElementById("modalTitle");
+const modalBody = document.getElementById("modalBody");
+
+let currentUser = null;
+let homeModeFilter = "";
+let homeSearchQuery = "";
+let activeTimer = null;
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.add("hidden"), 3000);
+}
+
+function openModal(title, html) {
+  modalTitle.textContent = title;
+  modalBody.innerHTML = html;
+  modalBackdrop.classList.remove("hidden");
+}
+
+function closeModal() {
+  modalBackdrop.classList.add("hidden");
+}
+
+document.getElementById("modalClose").onclick = closeModal;
+modalBackdrop.onclick = e => {
+  if (e.target === modalBackdrop) closeModal();
+};
+
+function stopExamTimer() {
+  if (activeTimer) {
+    clearInterval(activeTimer);
+    activeTimer = null;
+  }
+}
+
+function setBottomBarVisible(visible) {
+  bottomBar.classList.toggle("hidden", !visible);
+}
+
+function formatSeconds(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+async function loadProfile() {
+  try {
+    currentUser = await apiRequest("/api/me");
+    userSubtitle.textContent = currentUser.full_name || "Ishtirokchi";
+  } catch (err) {
+    userSubtitle.textContent = "Ulanish xatosi";
+    mainView.innerHTML = `
+      <div class="card">
+        <h3 style="margin-top:0;">⚠️ Ilovaga ulanib bo'lmadi</h3>
+        <p style="font-size:14px;color:var(--hint);">${esc(err.message)}</p>
+        <p style="font-size:12px;color:var(--hint);">Iltimos, ilovani Telegram bot ichidagi <b>Ilovani ochish</b> tugmasi orqali oching.</p>
+      </div>
+    `;
+    throw err;
+  }
+}
+
+async function renderHome() {
+  stopExamTimer();
+  setBottomBarVisible(true);
+
+  mainView.innerHTML = `
+    <div class="hero-banner">
+      <h1>🎯 Milliy Sertifikat Testlari</h1>
+      <p>Sinov (Mock 45) yoki Tayyorgarlik (10–30) testini tanlang yoxud o'z testingizni qo'shing.</p>
+    </div>
+
+    <div class="search-row">
+      <input id="homeSearch" class="input" placeholder="🔍 Test nomi yoki fan bo'yicha qidirish..." value="${esc(homeSearchQuery)}" />
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn ${homeModeFilter === "" ? "active" : ""}" data-filter="">Barchasi</button>
+      <button class="tab-btn ${homeModeFilter === "mock" ? "active" : ""}" data-filter="mock">🎯 Sinov (Mock 45)</button>
+      <button class="tab-btn ${homeModeFilter === "practice" ? "active" : ""}" data-filter="practice">📚 Tayyorgarlik (10–30)</button>
+    </div>
+
+    <div id="testsContainer"><div class="empty-state">Yuklanmoqda...</div></div>
+  `;
+
+  mainView.querySelectorAll("[data-filter]").forEach(btn => {
+    btn.onclick = () => {
+      homeModeFilter = btn.dataset.filter;
+      renderHome();
+    };
+  });
+
+  const searchInp = mainView.querySelector("#homeSearch");
+  searchInp.oninput = () => {
+    homeSearchQuery = searchInp.value;
+    fetchAndRenderTests();
+  };
+
+  await fetchAndRenderTests();
+}
+
+async function fetchAndRenderTests() {
+  const box = document.getElementById("testsContainer");
+  if (!box) return;
+  try {
+    const params = new URLSearchParams();
+    if (homeModeFilter) params.set("mode", homeModeFilter);
+    if (homeSearchQuery.trim()) params.set("q", homeSearchQuery.trim());
+
+    const data = await apiRequest(`/api/tests?${params.toString()}`);
+    const tests = data.tests || [];
+
+    if (!tests.length) {
+      box.innerHTML = `
+        <div class="card empty-state">
+          <div style="font-size:32px;margin-bottom:8px;">📭</div>
+          <div>Hozircha tasdiqlangan testlar topilmadi.</div>
+          <div style="font-size:12px;margin-top:6px;">Pastdagi <b>➕ Test qo'shish</b> tugmasi orqali birinchi bo'lib test qo'shing!</div>
+        </div>
+      `;
+      return;
+    }
+
+    box.innerHTML = tests.map(t => `
+      <div class="card">
+        <div class="test-card-head">
+          <div>
+            <h3 class="test-title">${esc(t.title)}</h3>
+            <div style="font-size:12px;color:var(--hint);">Muallif: ${esc(t.creator_name || "Admin")}</div>
+          </div>
+          <span class="badge ${t.mode === "mock" ? "" : "green"}">
+            ${t.mode === "mock" ? "🎯 Mock 45" : `📚 ${t.question_count} savol`}
+          </span>
+        </div>
+
+        ${t.description ? `<p style="margin:6px 0 0;font-size:13px;color:var(--hint);">${esc(t.description)}</p>` : ""}
+
+        <div class="badge-row">
+          <span class="badge neutral">📖 ${esc(t.subject)}</span>
+          <span class="badge neutral">⏱ ${t.duration_minutes} daqiqa</span>
+          <span class="badge neutral">🏆 ${t.total_points} ball</span>
+          <span class="badge neutral">👥 ${t.attempt_count || 0} marta yechilgan</span>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-primary" data-start="${t.id}" style="flex:1;">▶️ Testni boshlash</button>
+          <button class="btn btn-secondary" data-board="${t.id}" data-title="${esc(t.title)}">🏆 Reyting</button>
+        </div>
+      </div>
+    `).join("");
+
+    box.querySelectorAll("[data-start]").forEach(b => {
+      b.onclick = () => startExam(Number(b.dataset.start));
+    });
+
+    box.querySelectorAll("[data-board]").forEach(b => {
+      b.onclick = () => showLeaderboard(Number(b.dataset.board), b.dataset.title);
+    });
+  } catch (err) {
+    box.innerHTML = `<div class="card">Xatolik: ${esc(err.message)}</div>`;
+  }
+}
+
+async function showLeaderboard(testId, title) {
+  try {
+    const res = await apiRequest(`/api/tests/${testId}/leaderboard`);
+    const rows = res.leaderboard || [];
+    if (!rows.length) {
+      openModal(`🏆 ${title}`, "<p style='color:var(--hint);'>Hali hech kim bu testni ishlamagan.</p>");
+      return;
+    }
+    const html = rows.map((r, i) => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);">
+        <div><b>${i + 1}.</b> ${esc(r.full_name)}</div>
+        <div><span class="badge green">${r.best_score} / ${r.max_score} (${r.best_percent}%)</span></div>
+      </div>
+    `).join("");
+    openModal(`🏆 ${title}`, html);
+  } catch (err) {
+    showToast("❌ " + err.message);
+  }
+}
+
+async function startExam(testId) {
+  stopExamTimer();
+  setBottomBarVisible(false);
+  mainView.innerHTML = `<div class="empty-state">Test yuklanmoqda...</div>`;
+
+  try {
+    const data = await apiRequest(`/api/tests/${testId}`);
+    const test = data.test;
+    const questions = data.questions || [];
+    if (!questions.length) {
+      showToast("Bu testda savollar topilmadi.");
+      renderHome();
+      return;
+    }
+
+    const totalSec = Number(test.duration_minutes) * 60;
+    let remainingSec = totalSec;
+    let currentIndex = 0;
+    const answers = {};
+    let submitted = false;
+
+    function isAnswered(q) {
+      const val = answers[String(q.id)];
+      if (q.q_type === "open_ab") {
+        return val && (String(val.a || "").trim() || String(val.b || "").trim());
+      }
+      return Boolean(val);
+    }
+
+    async function finishExam(auto = false) {
+      if (submitted) return;
+      submitted = true;
+      stopExamTimer();
+
+      mainView.innerHTML = `<div class="empty-state">${auto ? "⏱ Vaqt tugadi! " : ""}Natijalar hisoblanmoqda...</div>`;
+      try {
+        const result = await apiRequest(`/api/tests/${testId}/submit`, {
+          method: "POST",
+          body: JSON.stringify({
+            answers,
+            duration_seconds: Math.max(1, totalSec - remainingSec)
+          })
+        });
+        renderResultScreen(test, questions, result);
+      } catch (err) {
+        submitted = false;
+        showToast("❌ " + err.message);
+        renderHome();
+      }
+    }
+
+    function renderExamQuestion() {
+      const q = questions[currentIndex];
+      const answeredCount = questions.filter(isAnswered).length;
+
+      mainView.innerHTML = `
+        <div class="exam-bar">
+          <div>
+            <div style="font-size:13px;font-weight:700;">${esc(test.title)}</div>
+            <div style="font-size:11px;color:var(--hint);">Javob: ${answeredCount}/${questions.length}</div>
+          </div>
+          <div id="examTimer" class="timer-pill ${remainingSec <= 120 ? "urgent" : ""}">
+            ⏱ ${formatSeconds(remainingSec)}
+          </div>
+        </div>
+
+        <div class="palette" id="examPalette">
+          ${questions.map((item, idx) => `
+            <button class="pal-dot ${idx === currentIndex ? "current" : (isAnswered(item) ? "answered" : "")}" data-idx="${idx}">
+              ${item.order_num}
+            </button>
+          `).join("")}
+        </div>
+
+        <div class="card" id="questionHost"></div>
+
+        <div class="btn-row" style="justify-content:space-between;">
+          <button class="btn btn-secondary" id="exPrev" ${currentIndex === 0 ? "disabled" : ""}>⬅️ Oldingi</button>
+          ${currentIndex < questions.length - 1
+            ? `<button class="btn btn-primary" id="exNext">Keyingi ➡️</button>`
+            : `<button class="btn btn-success" id="exFinish">✅ Yakunlash</button>`}
+        </div>
+
+        <div style="margin-top:10px;display:flex;gap:8px;">
+          <button class="btn btn-secondary btn-sm" id="exEarlyFinish" style="flex:1;">🏁 Testni tugatish</button>
+          <button class="btn btn-danger btn-sm" id="exAbort">Chiqish</button>
+        </div>
+      `;
+
+      const host = mainView.querySelector("#questionHost");
+      const rendered = renderQuestionContent(q, answers[String(q.id)], val => {
+        answers[String(q.id)] = val;
+        const palBtn = mainView.querySelector(`[data-idx="${currentIndex}"]`);
+        if (palBtn && isAnswered(q) && !palBtn.classList.contains("current")) {
+          palBtn.classList.add("answered");
+        }
+      });
+      host.appendChild(rendered);
+
+      mainView.querySelectorAll("[data-idx]").forEach(b => {
+        b.onclick = () => {
+          currentIndex = Number(b.dataset.idx);
+          renderExamQuestion();
+        };
+      });
+
+      mainView.querySelector("#exPrev").onclick = () => {
+        if (currentIndex > 0) {
+          currentIndex--;
+          renderExamQuestion();
+        }
+      };
+
+      const nextBtn = mainView.querySelector("#exNext");
+      if (nextBtn) {
+        nextBtn.onclick = () => {
+          currentIndex++;
+          renderExamQuestion();
+        };
+      }
+
+      const finBtn = mainView.querySelector("#exFinish");
+      if (finBtn) finBtn.onclick = () => confirmFinish();
+
+      mainView.querySelector("#exEarlyFinish").onclick = () => confirmFinish();
+      mainView.querySelector("#exAbort").onclick = () => {
+        stopExamTimer();
+        renderHome();
+      };
+    }
+
+    function confirmFinish() {
+      const unanswered = questions.filter(q => !isAnswered(q)).length;
+      openModal(
+        "Testni yakunlash",
+        `
+          <p style="font-size:14px;">${unanswered > 0 ? `Sizda hali <b>${unanswered} ta</b> belgilanmagan savol bor.` : "Barcha savollarga javob berildi!"}</p>
+          <div class="btn-row">
+            <button class="btn btn-success" id="mConfirmSub" style="flex:1;">✅ Ha, yakunlash</button>
+            <button class="btn btn-secondary" id="mCancelSub">Davom etish</button>
+          </div>
+        `
+      );
+      document.getElementById("mConfirmSub").onclick = () => {
+        closeModal();
+        finishExam(false);
+      };
+      document.getElementById("mCancelSub").onclick = closeModal;
+    }
+
+    activeTimer = setInterval(() => {
+      remainingSec--;
+      const timerEl = document.getElementById("examTimer");
+      if (timerEl) {
+        timerEl.textContent = `⏱ ${formatSeconds(Math.max(0, remainingSec))}`;
+        if (remainingSec <= 120) timerEl.classList.add("urgent");
+      }
+      if (remainingSec <= 0) {
+        finishExam(true);
+      }
+    }, 1000);
+
+    renderExamQuestion();
+  } catch (err) {
+    showToast("❌ " + err.message);
+    renderHome();
+  }
+}
+
+function renderResultScreen(test, questions, result) {
+  setBottomBarVisible(false);
+  const qMap = Object.fromEntries(questions.map(q => [q.id, q]));
+
+  mainView.innerHTML = `
+    <div class="card" style="text-align:center;">
+      <div class="score-circle" style="--pct:${result.percent}%;" data-label="${result.percent}%"></div>
+      <h2 style="margin:0 0 6px;">Natija: ${result.score} / ${result.max_score} ball</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--hint);">
+        ${esc(test.title)} • ${result.correct_count}/${result.total_count} ta to'liq to'g'ri
+      </p>
+      <div class="btn-row" style="justify-content:center;">
+        <button class="btn btn-primary" id="rHome">🏠 Asosiy menyu</button>
+        <button class="btn btn-secondary" id="rRetry">🔁 Qayta ishlash</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 12px;font-size:16px;">📋 Savollar tahlili</h3>
+      ${(result.details || []).map(d => {
+        const q = qMap[d.question_id] || {};
+        const badgeCls = d.is_correct ? "green" : (d.is_partial ? "amber" : "red");
+        const icon = d.is_correct ? "✅" : (d.is_partial ? "🟡" : "❌");
+        const userAns = typeof d.user_answer === "object"
+          ? `a) ${d.user_answer.a || "—"} | b) ${d.user_answer.b || "—"}`
+          : (d.user_answer || "Belgilangan emas");
+        const corrAns = typeof d.correct_answer === "object"
+          ? `a) ${d.correct_answer.a || ""} | b) ${d.correct_answer.b || ""}`
+          : d.correct_answer;
+
+        return `
+          <div style="padding:10px 0;border-bottom:1px solid var(--border);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <b>${icon} ${d.order_num}-savol</b>
+              <span class="badge ${badgeCls}">${d.earned_points} / ${d.max_points} ball</span>
+            </div>
+            <div style="font-size:12px;color:var(--hint);margin-bottom:4px;">${esc((q.payload?.prompt || "").slice(0, 120))}</div>
+            <div style="font-size:12px;">Sizning javob: <b>${esc(userAns)}</b></div>
+            <div style="font-size:12px;color:var(--success);">To'g'ri javob: <b>${esc(corrAns)}</b></div>
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `;
+
+  document.getElementById("rHome").onclick = renderHome;
+  document.getElementById("rRetry").onclick = () => startExam(test.id);
+}
+
+async function renderMyTests() {
+  stopExamTimer();
+  setBottomBarVisible(true);
+  mainView.innerHTML = `<div class="empty-state">Yuklanmoqda...</div>`;
+
+  try {
+    const res = await apiRequest("/api/my-tests");
+    const tests = res.tests || [];
+    const statusMap = {
+      approved: { label: "✅ Tasdiqlangan", cls: "green" },
+      pending: { label: "⏳ Kutilmoqda", cls: "amber" },
+      draft: { label: "📝 Qoralama", cls: "red" }
+    };
+
+    mainView.innerHTML = `
+      <div class="test-card-head" style="margin-bottom:12px;">
+        <h2 style="margin:0;font-size:18px;">📁 Mening testlarim</h2>
+        <button class="btn btn-secondary btn-sm" id="mtHome">Orqaga</button>
+      </div>
+      ${!tests.length ? `<div class="card empty-state">Siz hali test yaratmagansiz.</div>` : tests.map(t => {
+        const st = statusMap[t.status] || { label: t.status, cls: "neutral" };
+        return `
+          <div class="card">
+            <div class="test-card-head">
+              <div>
+                <h3 class="test-title">${esc(t.title)}</h3>
+                <div style="font-size:12px;color:var(--hint);">${esc(t.subject)} • ${t.question_count} savol • ${t.duration_minutes} daq</div>
+              </div>
+              <span class="badge ${st.cls}">${st.label}</span>
+            </div>
+            <div class="btn-row" style="margin-top:10px;">
+              <button class="btn btn-secondary btn-sm" data-open="${t.id}">👁 Ko'rish / Ishlash</button>
+              ${t.status === "draft" ? `<button class="btn btn-primary btn-sm" data-resubmit="${t.id}">🔁 Qayta yuborish</button>` : ""}
+              <button class="btn btn-danger btn-sm" data-del="${t.id}">🗑 O'chirish</button>
+            </div>
+          </div>
+        `;
+      }).join("")}
+    `;
+
+    document.getElementById("mtHome").onclick = renderHome;
+    mainView.querySelectorAll("[data-open]").forEach(b => {
+      b.onclick = () => startExam(Number(b.dataset.open));
+    });
+    mainView.querySelectorAll("[data-resubmit]").forEach(b => {
+      b.onclick = async () => {
+        await apiRequest(`/api/tests/${b.dataset.resubmit}/resubmit`, { method: "POST" });
+        showToast("✅ Adminga qayta yuborildi!");
+        renderMyTests();
+      };
+    });
+    mainView.querySelectorAll("[data-del]").forEach(b => {
+      b.onclick = async () => {
+        await apiRequest(`/api/tests/${b.dataset.del}`, { method: "DELETE" });
+        showToast("🗑 Test o'chirildi");
+        renderMyTests();
+      };
+    });
+  } catch (err) {
+    mainView.innerHTML = `<div class="card">Xatolik: ${esc(err.message)}</div>`;
+  }
+}
+
+async function renderHistory() {
+  stopExamTimer();
+  setBottomBarVisible(true);
+  mainView.innerHTML = `<div class="empty-state">Yuklanmoqda...</div>`;
+
+  try {
+    const res = await apiRequest("/api/attempts");
+    const list = res.attempts || [];
+    mainView.innerHTML = `
+      <div class="test-card-head" style="margin-bottom:12px;">
+        <h2 style="margin:0;font-size:18px;">📊 Mening natijalarim</h2>
+        <button class="btn btn-secondary btn-sm" id="hHome">Orqaga</button>
+      </div>
+      ${!list.length ? `<div class="card empty-state">Hali birorta test yechilmagan.</div>` : list.map(a => `
+        <div class="card">
+          <div class="test-card-head">
+            <div>
+              <div style="font-weight:700;font-size:15px;">${esc(a.test_title)}</div>
+              <div style="font-size:12px;color:var(--hint);">${esc(a.test_subject)} • ${a.correct_count}/${a.total_count} to'g'ri • ${formatSeconds(a.duration_seconds)}</div>
+            </div>
+            <span class="badge green">${a.score} / ${a.max_score} (${a.percent}%)</span>
+          </div>
+        </div>
+      `).join("")}
+    `;
+    document.getElementById("hHome").onclick = renderHome;
+  } catch (err) {
+    mainView.innerHTML = `<div class="card">Xatolik: ${esc(err.message)}</div>`;
+  }
+}
+
+function openBuilderFlow() {
+  stopExamTimer();
+  setBottomBarVisible(false);
+  renderTestBuilder(mainView, created => {
+    if (created) renderMyTests();
+    else renderHome();
+  });
+}
+
+document.getElementById("goHomeBtn").onclick = renderHome;
+document.getElementById("btnMyTests").onclick = renderMyTests;
+document.getElementById("btnHistory").onclick = renderHistory;
+document.getElementById("btnAddTestMain").onclick = openBuilderFlow;
+
+(async function boot() {
+  await loadProfile();
+  await renderHome();
+})();

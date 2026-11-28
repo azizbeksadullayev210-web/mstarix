@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Milliy Sertifikat — Test Platformasi</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand" id="goHomeBtn" role="button" tabindex="0">
+        <div class="brand-logo">🎓</div>
+        <div>
+          <div class="brand-title">Milliy Test</div>
+          <div class="brand-sub" id="userSubtitle">Yuklanmoqda...</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-pill" id="btnMyTests" title="Mening testlarim">📁 <span>Testlarim</span></button>
+        <button class="icon-pill" id="btnHistory" title="Natijalarim">📊 <span>Natijalar</span></button>
+      </div>
+    </header>
+
+    <!-- Main Dynamic View -->
+    <main id="mainView" class="main-content"></main>
+
+    <!-- Bottom Action Bar (Home screen) -->
+    <footer id="bottomBar" class="bottom-bar">
+      <button id="btnAddTestMain" class="btn-primary-lg">
+        <span>➕</span> Test qo'shish
+      </button>
+    </footer>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Modal -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalTitle">Ma'lumot</h3>
+        <button id="modalClose" class="modal-close">✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/templates.js"></script>
+  <script src="js/renderers.js"></script>
+  <script src="js/builder.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
