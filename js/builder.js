@@ -263,12 +263,22 @@ function renderTestBuilder(rootEl, onDone) {
     }
 
     if (q.q_type === "table_match" || q.q_type === "matrix_fill") {
-      const hdrEl = rootEl.querySelector("#qTableHeaders");
-      const rowsEl = rootEl.querySelector("#qTableRows");
-      if (hdrEl) q.payload.headers = hdrEl.value.split("|").map(s => s.trim()).filter(Boolean);
-      if (rowsEl) {
-        q.payload.rows = rowsEl.value.split("\n").filter(Boolean).map(r => r.split("|").map(c => c.trim()));
-      }
+      const headers = [];
+      rootEl.querySelectorAll("[data-tbl-col]").forEach(inp => {
+        headers[Number(inp.dataset.tblCol)] = inp.value.trim();
+      });
+      q.payload.headers = headers;
+
+      const rows = [];
+      rootEl.querySelectorAll("[data-tbl-row]").forEach(tr => {
+        const rowVals = [];
+        tr.querySelectorAll("[data-tbl-cell]").forEach(inp => {
+          rowVals.push(inp.value.trim());
+        });
+        rows.push(rowVals);
+      });
+      q.payload.rows = rows;
+
       if (q.q_type === "matrix_fill") {
         const cluesEl = rootEl.querySelector("#qCluesArea");
         if (cluesEl) q.payload.clues = cluesEl.value.split("\n").map(s => s.trim()).filter(Boolean);
@@ -291,6 +301,8 @@ function renderTestBuilder(rootEl, onDone) {
       q.payload.group3 = (rootEl.querySelector("#qTri3")?.value || "").split("\n").filter(Boolean);
     }
 
+    const expText = rootEl.querySelector("#qExplanationInput")?.value.trim() || "";
+
     if (q.q_type === "open_ab") {
       const subAPrompt = rootEl.querySelector("#qSubAPrompt")?.value || "a)";
       const subBPrompt = rootEl.querySelector("#qSubBPrompt")?.value || "b)";
@@ -301,7 +313,7 @@ function renderTestBuilder(rootEl, onDone) {
       q.payload.sub_a = { prompt: subAPrompt, points: ptsA };
       q.payload.sub_b = { prompt: subBPrompt, points: ptsB };
       q.points = Number((ptsA + ptsB).toFixed(2));
-      q.answer = { accepted_a: ansA, accepted_b: ansB };
+      q.answer = { accepted_a: ansA, accepted_b: ansB, explanation: expText };
     } else {
       const opts = {};
       rootEl.querySelectorAll("[data-opt-key]").forEach(inp => {
@@ -311,7 +323,7 @@ function renderTestBuilder(rootEl, onDone) {
       });
       q.payload.options = opts;
       const corrEl = rootEl.querySelector("#qCorrectSelect");
-      if (corrEl) q.answer = { correct: corrEl.value };
+      if (corrEl) q.answer = { correct: corrEl.value, explanation: expText };
     }
   }
 
@@ -356,16 +368,47 @@ function renderTestBuilder(rootEl, onDone) {
     }
 
     if (q.q_type === "table_match" || q.q_type === "matrix_fill") {
-      const hdrStr = (p.headers || ["№", "Voqea", "Natija"]).join(" | ");
-      const rowsStr = (p.rows || []).map(r => r.join(" | ")).join("\n");
+      const headers = Array.isArray(p.headers) && p.headers.length ? p.headers : ["№", "Voqea", "Natija"];
+      const rows = Array.isArray(p.rows) && p.rows.length ? p.rows : [headers.map(() => "")];
       html += `
         <div class="field-group">
-          <label class="field-label">Jadval ustunlari (| bilan ajrating)</label>
-          <input class="input" id="qTableHeaders" value="${esc(hdrStr)}" />
-        </div>
-        <div class="field-group">
-          <label class="field-label">Jadval qatorlari (ustunlar | bilan, har qator yangi satrda)</label>
-          <textarea class="textarea" id="qTableRows">${esc(rowsStr)}</textarea>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+            <label class="field-label" style="margin:0;">Jadval tuzish (kataklarga yozing)</label>
+            <div class="btn-row">
+              <button type="button" class="btn btn-secondary btn-sm" id="tblAddRow">➕ Qator</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="tblAddCol">➕ Ustun</button>
+            </div>
+          </div>
+          ${q.q_type === "matrix_fill" ? `<div style="font-size:12px;color:var(--hint);margin-bottom:6px;">💡 Katakka bitta kichik harf (masalan: <b>a</b>, <b>b</b>, <b>c</b>) yozsangiz, testda bo'sh katak belgisi bo'lib chiqadi.</div>` : ""}
+          <div class="builder-table-wrap">
+            <table class="builder-table">
+              <thead>
+                <tr>
+                  ${headers.map((h, ci) => `
+                    <th>
+                      <div style="display:flex;align-items:center;gap:4px;">
+                        <input class="tbl-hdr-input" data-tbl-col="${ci}" value="${esc(h)}" placeholder="Ustun ${ci + 1}" />
+                        ${headers.length > 1 ? `<button type="button" class="tbl-del-btn" data-del-col="${ci}" title="Ustunni o'chirish">✕</button>` : ""}
+                      </div>
+                    </th>
+                  `).join("")}
+                  <th style="width:36px;"></th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.map((r, ri) => `
+                  <tr data-tbl-row="${ri}">
+                    ${headers.map((_, ci) => `
+                      <td><input class="tbl-input" data-tbl-cell="${ri}:${ci}" value="${esc(r[ci] ?? "")}" placeholder="..." /></td>
+                    `).join("")}
+                    <td style="text-align:center;">
+                      ${rows.length > 1 ? `<button type="button" class="tbl-del-btn" data-del-row="${ri}" title="Qatorni o'chirish">✕</button>` : ""}
+                    </td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
         </div>
       `;
       if (q.q_type === "matrix_fill") {
@@ -481,6 +524,13 @@ function renderTestBuilder(rootEl, onDone) {
         </div>
       `;
     }
+
+    html += `
+      <div class="field-group" style="margin-top:10px;">
+        <label class="field-label">💡 Savol izohi / tahlili (ixtiyoriy — yakunda ko'rinadi)</label>
+        <textarea class="textarea" id="qExplanationInput" placeholder="Nega bu javob to'g'ri ekanini qisqacha tushuntiring...">${esc(q.answer?.explanation || "")}</textarea>
+      </div>
+    `;
     return html;
   }
 
@@ -568,6 +618,51 @@ function renderTestBuilder(rootEl, onDone) {
       state.questions[state.currentIndex] = replacement;
       render();
     };
+
+    const addRowBtn = rootEl.querySelector("#tblAddRow");
+    if (addRowBtn) {
+      addRowBtn.onclick = () => {
+        saveCurrentFormToState();
+        const cols = (q.payload.headers || []).length || 3;
+        q.payload.rows = q.payload.rows || [];
+        q.payload.rows.push(Array.from({ length: cols }, (_, idx) => (idx === 0 && q.q_type === "table_match" ? String(q.payload.rows.length + 1) : "")));
+        render();
+      };
+    }
+
+    const addColBtn = rootEl.querySelector("#tblAddCol");
+    if (addColBtn) {
+      addColBtn.onclick = () => {
+        saveCurrentFormToState();
+        q.payload.headers = q.payload.headers || [];
+        q.payload.headers.push(`Ustun ${q.payload.headers.length + 1}`);
+        q.payload.rows = (q.payload.rows || []).map(r => [...r, ""]);
+        render();
+      };
+    }
+
+    rootEl.querySelectorAll("[data-del-row]").forEach(btn => {
+      btn.onclick = () => {
+        saveCurrentFormToState();
+        const ri = Number(btn.dataset.delRow);
+        if ((q.payload.rows || []).length > 1) {
+          q.payload.rows.splice(ri, 1);
+          render();
+        }
+      };
+    });
+
+    rootEl.querySelectorAll("[data-del-col]").forEach(btn => {
+      btn.onclick = () => {
+        saveCurrentFormToState();
+        const ci = Number(btn.dataset.delCol);
+        if ((q.payload.headers || []).length > 1) {
+          q.payload.headers.splice(ci, 1);
+          q.payload.rows = (q.payload.rows || []).map(r => r.filter((_, idx) => idx !== ci));
+          render();
+        }
+      };
+    });
 
     const mapInput = rootEl.querySelector("#qMapFile");
     if (mapInput) {

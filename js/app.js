@@ -373,50 +373,76 @@ async function startExam(testId) {
 function renderResultScreen(test, questions, result) {
   setBottomBarVisible(false);
   const qMap = Object.fromEntries(questions.map(q => [q.id, q]));
+  let breakdownFilter = "all";
 
-  mainView.innerHTML = `
-    <div class="card" style="text-align:center;">
-      <div class="score-circle" style="--pct:${result.percent}%;" data-label="${result.percent}%"></div>
-      <h2 style="margin:0 0 6px;">Natija: ${result.score} / ${result.max_score} ball</h2>
-      <p style="margin:0 0 14px;font-size:13px;color:var(--hint);">
-        ${esc(test.title)} • ${result.correct_count}/${result.total_count} ta to'liq to'g'ri
-      </p>
-      <div class="btn-row" style="justify-content:center;">
-        <button class="btn btn-primary" id="rHome">🏠 Asosiy menyu</button>
-        <button class="btn btn-secondary" id="rRetry">🔁 Qayta ishlash</button>
+  function drawResult() {
+    const details = (result.details || []).filter(d => {
+      if (breakdownFilter === "wrong") return !d.is_correct;
+      if (breakdownFilter === "correct") return d.is_correct;
+      return true;
+    });
+
+    mainView.innerHTML = `
+      <div class="card" style="text-align:center;">
+        <div class="score-circle" style="--pct:${result.percent}%;" data-label="${result.percent}%"></div>
+        <h2 style="margin:0 0 6px;">Natija: ${result.score} / ${result.max_score} ball</h2>
+        <p style="margin:0 0 14px;font-size:13px;color:var(--hint);">
+          ${esc(test.title)} • ${result.correct_count}/${result.total_count} ta to'liq to'g'ri
+        </p>
+        <div class="btn-row" style="justify-content:center;">
+          <button class="btn btn-primary" id="rHome">🏠 Asosiy menyu</button>
+          <button class="btn btn-secondary" id="rRetry">🔁 Qayta ishlash</button>
+        </div>
       </div>
-    </div>
 
-    <div class="card">
-      <h3 style="margin:0 0 12px;font-size:16px;">📋 Savollar tahlili</h3>
-      ${(result.details || []).map(d => {
-        const q = qMap[d.question_id] || {};
-        const badgeCls = d.is_correct ? "green" : (d.is_partial ? "amber" : "red");
-        const icon = d.is_correct ? "✅" : (d.is_partial ? "🟡" : "❌");
-        const userAns = typeof d.user_answer === "object"
-          ? `a) ${d.user_answer.a || "—"} | b) ${d.user_answer.b || "—"}`
-          : (d.user_answer || "Belgilangan emas");
-        const corrAns = typeof d.correct_answer === "object"
-          ? `a) ${d.correct_answer.a || ""} | b) ${d.correct_answer.b || ""}`
-          : d.correct_answer;
+      <div class="card">
+        <div class="test-card-head" style="margin-bottom:10px;">
+          <h3 style="margin:0;font-size:16px;">📋 Savollar tahlili</h3>
+        </div>
+        <div class="tabs" style="margin-bottom:10px;">
+          <button class="tab-btn ${breakdownFilter === "all" ? "active" : ""}" data-rf="all">Barchasi (${(result.details || []).length})</button>
+          <button class="tab-btn ${breakdownFilter === "wrong" ? "active" : ""}" data-rf="wrong">❌ Xatolar (${(result.details || []).filter(d => !d.is_correct).length})</button>
+          <button class="tab-btn ${breakdownFilter === "correct" ? "active" : ""}" data-rf="correct">✅ To'g'rilar (${(result.details || []).filter(d => d.is_correct).length})</button>
+        </div>
 
-        return `
-          <div style="padding:10px 0;border-bottom:1px solid var(--border);">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-              <b>${icon} ${d.order_num}-savol</b>
-              <span class="badge ${badgeCls}">${d.earned_points} / ${d.max_points} ball</span>
+        ${!details.length ? `<div class="empty-state" style="padding:18px 0;">Bu bo'limda savollar yo'q.</div>` : details.map(d => {
+          const q = qMap[d.question_id] || {};
+          const badgeCls = d.is_correct ? "green" : (d.is_partial ? "amber" : "red");
+          const icon = d.is_correct ? "✅" : (d.is_partial ? "🟡" : "❌");
+          const userAns = typeof d.user_answer === "object"
+            ? `a) ${d.user_answer.a || "—"} | b) ${d.user_answer.b || "—"}`
+            : (d.user_answer || "Belgilangan emas");
+          const corrAns = typeof d.correct_answer === "object"
+            ? `a) ${d.correct_answer.a || ""} | b) ${d.correct_answer.b || ""}`
+            : d.correct_answer;
+
+          return `
+            <div style="padding:12px 0;border-bottom:1px solid var(--border);">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <b>${icon} ${d.order_num}-savol</b>
+                <span class="badge ${badgeCls}">${d.earned_points} / ${d.max_points} ball</span>
+              </div>
+              <div style="font-size:13px;color:var(--hint);margin-bottom:6px;white-space:pre-line;">${esc(q.payload?.prompt || "")}</div>
+              <div style="font-size:12px;">Sizning javob: <b>${esc(userAns)}</b></div>
+              <div style="font-size:12px;color:var(--success);">To'g'ri javob: <b>${esc(corrAns)}</b></div>
+              ${d.explanation ? `<div class="explanation-box"><b>💡 Izoh / Tahlil:</b>\n${esc(d.explanation)}</div>` : ""}
             </div>
-            <div style="font-size:12px;color:var(--hint);margin-bottom:4px;">${esc((q.payload?.prompt || "").slice(0, 120))}</div>
-            <div style="font-size:12px;">Sizning javob: <b>${esc(userAns)}</b></div>
-            <div style="font-size:12px;color:var(--success);">To'g'ri javob: <b>${esc(corrAns)}</b></div>
-          </div>
-        `;
-      }).join("")}
-    </div>
-  `;
+          `;
+        }).join("")}
+      </div>
+    `;
 
-  document.getElementById("rHome").onclick = renderHome;
-  document.getElementById("rRetry").onclick = () => startExam(test.id);
+    document.getElementById("rHome").onclick = renderHome;
+    document.getElementById("rRetry").onclick = () => startExam(test.id);
+    mainView.querySelectorAll("[data-rf]").forEach(btn => {
+      btn.onclick = () => {
+        breakdownFilter = btn.dataset.rf;
+        drawResult();
+      };
+    });
+  }
+
+  drawResult();
 }
 
 async function renderMyTests() {

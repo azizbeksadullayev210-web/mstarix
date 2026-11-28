@@ -81,7 +81,7 @@ function createEmptyQuestion(orderNum, qType = "single", points = null, extra = 
         sub_a: { prompt: "a) ", points: ptsA },
         sub_b: { prompt: "b) ", points: ptsB }
       },
-      answer: { accepted_a: [], accepted_b: [] }
+      answer: { accepted_a: [], accepted_b: [], explanation: "" }
     };
   }
 
@@ -153,6 +153,6 @@ function createEmptyQuestion(orderNum, qType = "single", points = null, extra = 
     q_type: qType,
     points: pts,
     payload: basePayload,
-    answer: { correct: "A" }
+    answer: { correct: "A", explanation: "" }
   };
 }

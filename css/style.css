@@ -652,3 +652,75 @@ body {
   display: grid;
   place-items: center;
 }
+
+/* Interactive Table Builder */
+.builder-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 10px;
+  background: var(--bg-sec);
+}
+
+.builder-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 380px;
+}
+
+.builder-table th, .builder-table td {
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  padding: 6px;
+  vertical-align: middle;
+}
+
+.builder-table th {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-sec));
+}
+
+.tbl-hdr-input, .tbl-input {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-sec));
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.tbl-hdr-input {
+  font-weight: 700;
+}
+
+.tbl-hdr-input:focus, .tbl-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-sec);
+}
+
+.tbl-del-btn {
+  border: none;
+  background: rgba(239, 68, 68, 0.14);
+  color: var(--danger);
+  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+}
+
+/* Explanation Callout in Results */
+.explanation-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-sec));
+  font-size: 13px;
+  white-space: pre-line;
+}
