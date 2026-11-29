@@ -1,22 +1,57 @@
 /**
- * Test Builder module:
- * - Mock (45 questions with Milliy Sertifikat sequence) or Practice (10-30 questions)
- * - Sequential question constructor with template selector OR .txt file import
- * - Duration selector + submission to admin moderation
+ * Test Builder & Admin Editor module:
+ * - Create new Mock (45) or Practice (10-30) tests or edit existing tests (Admin)
+ * - Interactive table editor, shared A-F bank copier, local draft recovery, .txt import
+ * - Admin schedule settings: Doimiy (permanent) vs Muddatli (timed Rasch) + test_code
  */
-function renderTestBuilder(rootEl, onDone) {
+const BUILDER_DRAFT_KEY = "milliy_builder_draft_v1";
+
+function renderTestBuilder(rootEl, onDone, existingData = null) {
+  const isEditing = Boolean(existingData && existingData.test);
+  const isAdmin = Boolean(typeof currentUser !== "undefined" && currentUser && currentUser.is_admin);
+
   const state = {
-    step: "setup", // "setup" | "questions"
-    title: "",
-    subject: "Tarix",
-    description: "",
-    mode: "practice", // "mock" | "practice"
-    targetCount: 10,
-    durationMinutes: 30,
-    creationMethod: "manual", // "manual" | "txt"
-    questions: [],
+    step: isEditing ? "questions" : "setup",
+    editTestId: isEditing ? existingData.test.id : null,
+    title: isEditing ? existingData.test.title : "",
+    subject: isEditing ? existingData.test.subject : "Tarix",
+    description: isEditing ? (existingData.test.description || "") : "",
+    mode: isEditing ? existingData.test.mode : "practice",
+    targetCount: isEditing ? (existingData.questions?.length || 10) : 10,
+    durationMinutes: isEditing ? existingData.test.duration_minutes : 30,
+    testCode: isEditing ? (existingData.test.test_code || "") : "",
+    scheduleType: isEditing ? (existingData.test.schedule_type || "permanent") : "permanent",
+    startsAt: isEditing ? (existingData.test.starts_at || "") : "",
+    endsAt: isEditing ? (existingData.test.ends_at || "") : "",
+    status: isEditing ? (existingData.test.status || "approved") : "pending",
+    creationMethod: "manual",
+    questions: isEditing ? JSON.parse(JSON.stringify(existingData.questions || [])) : [],
     currentIndex: 0
   };
+
+  function saveDraftLocal() {
+    if (isEditing) return;
+    try {
+      localStorage.setItem(BUILDER_DRAFT_KEY, JSON.stringify(state));
+    } catch (_) {}
+  }
+
+  function clearDraftLocal() {
+    if (isEditing) return;
+    try {
+      localStorage.removeItem(BUILDER_DRAFT_KEY);
+    } catch (_) {}
+  }
+
+  function tryLoadDraftLocal() {
+    if (isEditing) return null;
+    try {
+      const raw = localStorage.getItem(BUILDER_DRAFT_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   function initQuestionsForMode() {
     if (state.mode === "mock") {
@@ -39,11 +74,11 @@ function renderTestBuilder(rootEl, onDone) {
   function isQuestionFilled(q) {
     if (!q.payload || !q.payload.prompt || !q.payload.prompt.trim()) return false;
     if (q.q_type === "open_ab") {
-      return (q.answer.accepted_a || []).length > 0 && (q.answer.accepted_b || []).length > 0;
+      return (q.answer?.accepted_a || []).length > 0 && (q.answer?.accepted_b || []).length > 0;
     }
     const opts = q.payload.options || {};
     const validOpts = Object.values(opts).filter(v => String(v || "").trim().length > 0);
-    return validOpts.length >= 2 && Boolean(q.answer.correct);
+    return validOpts.length >= 2 && Boolean(q.answer?.correct) && Boolean(opts[q.answer.correct]);
   }
 
   function render() {
@@ -56,14 +91,29 @@ function renderTestBuilder(rootEl, onDone) {
 
   function renderSetup() {
     const durations = [15, 30, 45, 60, 90, 120];
+    const savedDraft = !isEditing ? tryLoadDraftLocal() : null;
+
     rootEl.innerHTML = `
       <div class="card">
         <div class="test-card-head">
-          <h2 style="margin:0;font-size:18px;">➕ Yangi test yaratish</h2>
+          <h2 style="margin:0;font-size:18px;">${isEditing ? `✏️ Test #${state.editTestId} sozlamalari` : "➕ Yangi test yaratish"}</h2>
           <button class="btn btn-secondary btn-sm" id="bCancel">Orqaga</button>
         </div>
+
+        ${savedDraft && savedDraft.questions && savedDraft.questions.length ? `
+          <div class="explanation-box" style="margin:10px 0;">
+            <b>💾 Saqlangan qoralama topildi</b> (${esc(savedDraft.title || "Nomsiz")}, ${savedDraft.questions.length} savol).
+            <div class="btn-row" style="margin-top:8px;">
+              <button type="button" class="btn btn-primary btn-sm" id="bRestoreDraft">Tiklash</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="bDiscardDraft">O'chirish</button>
+            </div>
+          </div>
+        ` : ""}
+
         <p style="margin:6px 0 14px;font-size:13px;color:var(--hint);">
-          Yaratilgan test adminga yuboriladi. Admin tasdiqlaganidan so'ng barcha foydalanuvchilarga ko'rinadi.
+          ${isEditing
+            ? "Admin sifatida test ma'lumotlari, muddati va savollarini tahrirlashingiz mumkin."
+            : "Yaratilgan test adminga yuboriladi. Admin tasdiqlaganidan so'ng barcha foydalanuvchilarga ko'rinadi."}
         </p>
 
         <div class="field-group">
@@ -71,9 +121,17 @@ function renderTestBuilder(rootEl, onDone) {
           <input class="input" id="bTitle" placeholder="Masalan: Tarix Milliy Sertifikat #1" value="${esc(state.title)}" />
         </div>
 
-        <div class="field-group">
-          <label class="field-label">Fan</label>
-          <input class="input" id="bSubject" placeholder="Tarix" value="${esc(state.subject)}" />
+        <div class="match-grid">
+          <div class="field-group">
+            <label class="field-label">Fan</label>
+            <input class="input" id="bSubject" placeholder="Tarix" value="${esc(state.subject)}" />
+          </div>
+          ${isAdmin ? `
+            <div class="field-group">
+              <label class="field-label">Test kodi (ixtiyoriy)</label>
+              <input class="input" id="bCode" placeholder="Masalan: TARIX01" value="${esc(state.testCode)}" />
+            </div>
+          ` : ""}
         </div>
 
         <div class="field-group">
@@ -81,69 +139,145 @@ function renderTestBuilder(rootEl, onDone) {
           <input class="input" id="bDesc" placeholder="Mavzu yoki yo'nalish..." value="${esc(state.description)}" />
         </div>
 
-        <div class="field-group">
-          <label class="field-label">Test turi</label>
-          <div class="btn-row">
-            <button type="button" class="chip ${state.mode === "mock" ? "active" : ""}" data-mode="mock">
-              🎯 Sinov testi (Mock — 45 savol)
-            </button>
-            <button type="button" class="chip ${state.mode === "practice" ? "active" : ""}" data-mode="practice">
-              📚 Tayyorgarlik testi (10–30 savol)
-            </button>
+        ${!isEditing ? `
+          <div class="field-group">
+            <label class="field-label">Test turi</label>
+            <div class="btn-row">
+              <button type="button" class="chip ${state.mode === "mock" ? "active" : ""}" data-mode="mock">
+                🎯 Sinov testi (Mock — 45 savol)
+              </button>
+              <button type="button" class="chip ${state.mode === "practice" ? "active" : ""}" data-mode="practice">
+                📚 Tayyorgarlik testi (10–30 savol)
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div class="field-group ${state.mode === "mock" ? "hidden" : ""}" id="practiceCountWrap">
-          <label class="field-label">Savollar soni (10–30): <b id="countLbl">${state.targetCount}</b> ta</label>
-          <input type="range" min="10" max="30" value="${state.targetCount}" id="bCountRange" style="width:100%;" />
-        </div>
+          <div class="field-group ${state.mode === "mock" ? "hidden" : ""}" id="practiceCountWrap">
+            <label class="field-label">Savollar soni (10–30): <b id="countLbl">${state.targetCount}</b> ta</label>
+            <input type="range" min="10" max="30" value="${state.targetCount}" id="bCountRange" style="width:100%;" />
+          </div>
+        ` : ""}
 
         <div class="field-group">
-          <label class="field-label">Test vaqti (daqiqa)</label>
+          <label class="field-label">Test ishlash vaqti (daqiqa)</label>
           <div class="duration-chips">
             ${durations.map(d => `<button type="button" class="chip ${state.durationMinutes === d ? "active" : ""}" data-dur="${d}">${d} daq</button>`).join("")}
             <input type="number" min="5" max="240" id="bDurCustom" class="input" style="width:96px;padding:6px 10px;" value="${state.durationMinutes}" />
           </div>
         </div>
 
-        <div class="field-group">
-          <label class="field-label">Savollarni kiritish usuli</label>
-          <div class="btn-row">
-            <button type="button" class="chip ${state.creationMethod === "manual" ? "active" : ""}" data-method="manual">
-              ✍️ Ketma-ket qolip bilan tuzish
-            </button>
-            <button type="button" class="chip ${state.creationMethod === "txt" ? "active" : ""}" data-method="txt">
-              📄 .txt fayldan yuklash
-            </button>
+        ${isAdmin ? `
+          <div class="card" style="background:color-mix(in srgb,var(--bg) 50%,var(--bg-sec));margin-top:8px;">
+            <div class="field-group">
+              <label class="field-label">Rejim (Doimiy yoki Muddatli — Rasch)</label>
+              <div class="btn-row">
+                <button type="button" class="chip ${state.scheduleType === "permanent" ? "active" : ""}" data-sched="permanent">♾ Doimiy (oddiy ball)</button>
+                <button type="button" class="chip ${state.scheduleType === "timed" ? "active" : ""}" data-sched="timed">⏱ Muddatli (Xalqaro Rasch)</button>
+              </div>
+            </div>
+            <div class="match-grid ${state.scheduleType === "timed" ? "" : "hidden"}" id="timedInputsWrap">
+              <div class="field-group">
+                <label class="field-label">Boshlanish vaqti (Toshkent)</label>
+                <input type="datetime-local" class="input" id="bStartsAt" value="${esc(state.startsAt)}" />
+              </div>
+              <div class="field-group">
+                <label class="field-label">Tugash vaqti (Toshkent)</label>
+                <input type="datetime-local" class="input" id="bEndsAt" value="${esc(state.endsAt)}" />
+              </div>
+            </div>
+            ${isEditing ? `
+              <div class="field-group">
+                <label class="field-label">Holati</label>
+                <select class="select" id="bStatusSelect">
+                  <option value="approved" ${state.status === "approved" ? "selected" : ""}>✅ Tasdiqlangan</option>
+                  <option value="pending" ${state.status === "pending" ? "selected" : ""}>⏳ Kutilmoqda</option>
+                  <option value="draft" ${state.status === "draft" ? "selected" : ""}>📝 Qoralama</option>
+                </select>
+              </div>
+            ` : ""}
           </div>
-        </div>
+        ` : ""}
 
-        <div id="txtUploadBox" class="card ${state.creationMethod === "txt" ? "" : "hidden"}" style="background:color-mix(in srgb,var(--bg) 50%,var(--bg-sec));margin-top:8px;">
-          <div style="font-size:13px;font-weight:600;margin-bottom:8px;">📄 .txt fayl tanlang</div>
-          <p style="font-size:12px;color:var(--hint);margin-top:0;">
-            Faylda savollar Milliy Sertifikat qoliplari yoki oddiy ABCD / ++++ formatida bo'lishi mumkin.
-          </p>
-          <div class="btn-row" style="margin-bottom:10px;">
-            <a class="btn btn-secondary btn-sm" href="${API_BASE}/api/templates/sample-txt" download="namuna_test.txt">⬇️ Namuna .txt yuklab olish</a>
+        ${!isEditing ? `
+          <div class="field-group" style="margin-top:10px;">
+            <label class="field-label">Savollarni kiritish usuli</label>
+            <div class="btn-row">
+              <button type="button" class="chip ${state.creationMethod === "manual" ? "active" : ""}" data-method="manual">
+                ✍️ Ketma-ket qolip bilan tuzish
+              </button>
+              <button type="button" class="chip ${state.creationMethod === "txt" ? "active" : ""}" data-method="txt">
+                📄 .txt fayldan yuklash
+              </button>
+            </div>
           </div>
-          <input type="file" id="bTxtFile" accept=".txt" class="input" />
-        </div>
+
+          <div id="txtUploadBox" class="card ${state.creationMethod === "txt" ? "" : "hidden"}" style="background:color-mix(in srgb,var(--bg) 50%,var(--bg-sec));margin-top:8px;">
+            <div style="font-size:13px;font-weight:600;margin-bottom:8px;">📄 .txt fayl tanlang</div>
+            <p style="font-size:12px;color:var(--hint);margin-top:0;">
+              Faylda savollar Milliy Sertifikat qoliplari yoki oddiy ABCD / ++++ formatida bo'lishi mumkin.
+            </p>
+            <div class="btn-row" style="margin-bottom:10px;">
+              <a class="btn btn-secondary btn-sm" href="${API_BASE}/api/templates/sample-txt" download="namuna_test.txt">⬇️ Namuna .txt yuklab olish</a>
+            </div>
+            <input type="file" id="bTxtFile" accept=".txt" class="input" />
+          </div>
+        ` : ""}
 
         <div class="btn-row" style="margin-top:16px;">
-          <button class="btn btn-primary" id="bNextStep" style="width:100%;">Davom etish ➡️</button>
+          <button class="btn btn-primary" id="bNextStep" style="width:100%;">
+            ${isEditing ? "Savollarni tahrirlash ➡️" : "Davom etish ➡️"}
+          </button>
         </div>
       </div>
     `;
 
     rootEl.querySelector("#bCancel").onclick = () => onDone(false);
 
+    const restoreBtn = rootEl.querySelector("#bRestoreDraft");
+    if (restoreBtn && savedDraft) {
+      restoreBtn.onclick = () => {
+        Object.assign(state, savedDraft);
+        state.step = "questions";
+        render();
+      };
+    }
+    const discardBtn = rootEl.querySelector("#bDiscardDraft");
+    if (discardBtn) {
+      discardBtn.onclick = () => {
+        clearDraftLocal();
+        renderSetup();
+      };
+    }
+
+    function syncSetupFields() {
+      state.title = rootEl.querySelector("#bTitle").value;
+      state.subject = rootEl.querySelector("#bSubject").value;
+      state.description = rootEl.querySelector("#bDesc").value;
+      if (isAdmin) {
+        const codeEl = rootEl.querySelector("#bCode");
+        if (codeEl) state.testCode = codeEl.value;
+        const stEl = rootEl.querySelector("#bStartsAt");
+        const enEl = rootEl.querySelector("#bEndsAt");
+        if (stEl) state.startsAt = stEl.value;
+        if (enEl) state.endsAt = enEl.value;
+        const statusEl = rootEl.querySelector("#bStatusSelect");
+        if (statusEl) state.status = statusEl.value;
+      }
+    }
+
     rootEl.querySelectorAll("[data-mode]").forEach(btn => {
       btn.onclick = () => {
-        state.title = rootEl.querySelector("#bTitle").value;
-        state.subject = rootEl.querySelector("#bSubject").value;
-        state.description = rootEl.querySelector("#bDesc").value;
+        syncSetupFields();
         state.mode = btn.dataset.mode;
         if (state.mode === "mock" && state.durationMinutes < 60) state.durationMinutes = 120;
+        renderSetup();
+      };
+    });
+
+    rootEl.querySelectorAll("[data-sched]").forEach(btn => {
+      btn.onclick = () => {
+        syncSetupFields();
+        state.scheduleType = btn.dataset.sched;
         renderSetup();
       };
     });
@@ -171,22 +305,31 @@ function renderTestBuilder(rootEl, onDone) {
 
     rootEl.querySelectorAll("[data-method]").forEach(btn => {
       btn.onclick = () => {
-        state.title = rootEl.querySelector("#bTitle").value;
-        state.subject = rootEl.querySelector("#bSubject").value;
-        state.description = rootEl.querySelector("#bDesc").value;
+        syncSetupFields();
         state.creationMethod = btn.dataset.method;
         renderSetup();
       };
     });
 
     rootEl.querySelector("#bNextStep").onclick = async () => {
-      state.title = rootEl.querySelector("#bTitle").value.trim();
-      state.subject = rootEl.querySelector("#bSubject").value.trim() || "Tarix";
-      state.description = rootEl.querySelector("#bDesc").value.trim();
+      syncSetupFields();
+      state.title = state.title.trim();
+      state.subject = state.subject.trim() || "Tarix";
+      state.description = state.description.trim();
       state.durationMinutes = Math.min(240, Math.max(5, Number(rootEl.querySelector("#bDurCustom").value) || 30));
 
       if (state.title.length < 2) {
         showToast("Iltimos, test nomini kiriting.");
+        return;
+      }
+      if (state.scheduleType === "timed" && !state.endsAt) {
+        showToast("Muddatli test uchun tugash vaqtini belgilang.");
+        return;
+      }
+
+      if (isEditing) {
+        state.step = "questions";
+        render();
         return;
       }
 
@@ -213,14 +356,16 @@ function renderTestBuilder(rootEl, onDone) {
           state.targetCount = parsed.length;
           state.currentIndex = 0;
           state.step = "questions";
+          saveDraftLocal();
           showToast(`✅ ${parsed.length} ta savol fayldan yuklandi!`);
           render();
         } catch (err) {
           showToast("❌ " + err.message);
         }
       } else {
-        initQuestionsForMode();
+        if (!state.questions.length) initQuestionsForMode();
         state.step = "questions";
+        saveDraftLocal();
         render();
       }
     };
@@ -325,6 +470,8 @@ function renderTestBuilder(rootEl, onDone) {
       const corrEl = rootEl.querySelector("#qCorrectSelect");
       if (corrEl) q.answer = { correct: corrEl.value, explanation: expText };
     }
+
+    saveDraftLocal();
   }
 
   function renderTypeSpecificFields(q) {
@@ -379,7 +526,7 @@ function renderTestBuilder(rootEl, onDone) {
               <button type="button" class="btn btn-secondary btn-sm" id="tblAddCol">➕ Ustun</button>
             </div>
           </div>
-          ${q.q_type === "matrix_fill" ? `<div style="font-size:12px;color:var(--hint);margin-bottom:6px;">💡 Katakka bitta kichik harf (masalan: <b>a</b>, <b>b</b>, <b>c</b>) yozsangiz, testda bo'sh katak belgisi bo'lib chiqadi.</div>` : ""}
+          ${q.q_type === "matrix_fill" ? `<div style="font-size:12px;color:var(--hint);margin-bottom:6px;">💡 Katakka bitta kichik harf (masalan: <b>a</b>, <b>b</b>, <b>c</b>) yozsangiz, testda tugma orqali tanlanadigan bo'sh katak bo'lib chiqadi.</div>` : ""}
           <div class="builder-table-wrap">
             <table class="builder-table">
               <thead>
@@ -414,8 +561,8 @@ function renderTestBuilder(rootEl, onDone) {
       if (q.q_type === "matrix_fill") {
         html += `
           <div class="field-group">
-            <label class="field-label">Ma'lumotlar ro'yxati (1..N)</label>
-            <textarea class="textarea" id="qCluesArea">${esc((p.clues || []).join("\n"))}</textarea>
+            <label class="field-label">Ma'lumotlar ro'yxati (1..N — har qatorda bittadan)</label>
+            <textarea class="textarea" id="qCluesArea" placeholder="1) ...\n2) ...">${esc((p.clues || []).join("\n"))}</textarea>
           </div>
         `;
       }
@@ -461,8 +608,8 @@ function renderTestBuilder(rootEl, onDone) {
     if (q.q_type === "open_ab") {
       const subA = p.sub_a || { prompt: "a) ", points: 1.1 };
       const subB = p.sub_b || { prompt: "b) ", points: 1.1 };
-      const ansA = (q.answer.accepted_a || []).join(" | ");
-      const ansB = (q.answer.accepted_b || []).join(" | ");
+      const ansA = (q.answer?.accepted_a || []).join(" | ");
+      const ansB = (q.answer?.accepted_b || []).join(" | ");
       html += `
         <div class="card" style="background:color-mix(in srgb,var(--bg) 50%,var(--bg-sec));margin-top:8px;">
           <div class="field-group">
@@ -502,7 +649,10 @@ function renderTestBuilder(rootEl, onDone) {
       const curr = q.answer?.correct || "A";
       html += `
         <div class="field-group">
-          <label class="field-label">Javob variantlari</label>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap;">
+            <label class="field-label" style="margin:0;">Javob variantlari</label>
+            ${q.q_type === "bank_group" && state.mode === "mock" ? `<button type="button" class="btn btn-secondary btn-sm" id="copyBankBtn">📋 33–35 ga nusxalash</button>` : ""}
+          </div>
           ${keys.map(k => `
             <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
               <span class="opt-key">${k}</span>
@@ -591,7 +741,9 @@ function renderTestBuilder(rootEl, onDone) {
 
       <div class="card">
         <button class="btn btn-success" id="qSubmitTest" style="width:100%;">
-          🚀 Testni yaratish va Adminga yuborish (${filledCount}/${state.questions.length})
+          ${isEditing
+            ? `💾 O'zgarishlarni saqlash (${filledCount}/${state.questions.length})`
+            : `🚀 Testni yaratish va Adminga yuborish (${filledCount}/${state.questions.length})`}
         </button>
       </div>
     `;
@@ -616,8 +768,24 @@ function renderTestBuilder(rootEl, onDone) {
       const replacement = createEmptyQuestion(state.currentIndex + 1, newType);
       replacement.payload.prompt = prevPrompt;
       state.questions[state.currentIndex] = replacement;
+      saveDraftLocal();
       render();
     };
+
+    const copyBankBtn = rootEl.querySelector("#copyBankBtn");
+    if (copyBankBtn) {
+      copyBankBtn.onclick = () => {
+        saveCurrentFormToState();
+        const sourceOpts = { ...(q.payload.options || {}) };
+        state.questions.forEach(item => {
+          if (item.q_type === "bank_group") {
+            item.payload.options = { ...sourceOpts };
+          }
+        });
+        saveDraftLocal();
+        showToast("✅ A–F variantlar barcha bank savollariga nusxalandi!");
+      };
+    }
 
     const addRowBtn = rootEl.querySelector("#tblAddRow");
     if (addRowBtn) {
@@ -673,6 +841,7 @@ function renderTestBuilder(rootEl, onDone) {
         try {
           const res = await apiRequest("/api/upload-image", { method: "POST", body: fd });
           q.payload.image_url = res.url;
+          saveDraftLocal();
           showToast("✅ Rasm yuklandi");
           render();
         } catch (err) {
@@ -708,26 +877,51 @@ function renderTestBuilder(rootEl, onDone) {
 
       const btn = rootEl.querySelector("#qSubmitTest");
       btn.disabled = true;
-      btn.textContent = "Yuborilmoqda...";
+      btn.textContent = "Saqlanmoqda...";
 
       try {
-        const res = await apiRequest("/api/tests", {
-          method: "POST",
-          body: JSON.stringify({
-            title: state.title,
-            subject: state.subject,
-            description: state.description,
-            mode: state.mode,
-            duration_minutes: state.durationMinutes,
-            questions: state.questions
-          })
-        });
-        showToast("✅ " + res.message);
-        onDone(true);
+        if (isEditing) {
+          await apiRequest(`/api/admin/tests/${state.editTestId}`, {
+            method: "PUT",
+            body: JSON.stringify({
+              title: state.title,
+              subject: state.subject,
+              description: state.description,
+              duration_minutes: state.durationMinutes,
+              status: state.status,
+              test_code: state.testCode || null,
+              schedule_type: state.scheduleType,
+              starts_at: state.startsAt || null,
+              ends_at: state.endsAt || null,
+              questions: state.questions
+            })
+          });
+          showToast("✅ Test yangilandi!");
+          onDone(true);
+        } else {
+          const res = await apiRequest("/api/tests", {
+            method: "POST",
+            body: JSON.stringify({
+              title: state.title,
+              subject: state.subject,
+              description: state.description,
+              mode: state.mode,
+              duration_minutes: state.durationMinutes,
+              test_code: state.testCode || null,
+              schedule_type: state.scheduleType,
+              starts_at: state.startsAt || null,
+              ends_at: state.endsAt || null,
+              questions: state.questions
+            })
+          });
+          clearDraftLocal();
+          showToast("✅ " + res.message);
+          onDone(true);
+        }
       } catch (err) {
         showToast("❌ " + err.message);
         btn.disabled = false;
-        btn.textContent = `🚀 Testni yaratish va Adminga yuborish`;
+        btn.textContent = isEditing ? "💾 O'zgarishlarni saqlash" : "🚀 Testni yaratish va Adminga yuborish";
       }
     };
   }

@@ -10,6 +10,19 @@ function esc(val) {
     .replace(/'/g, "&#39;");
 }
 
+function gradeBadgeHtml(grade) {
+  const g = String(grade || "—").trim();
+  const clsMap = {
+    "A+": "grade-Aplus",
+    "A": "grade-A",
+    "B+": "grade-Bplus",
+    "B": "grade-B",
+    "C+": "grade-Cplus",
+    "C": "grade-C",
+  };
+  return `<span class="grade-badge ${clsMap[g] || "grade-none"}">${esc(g)}</span>`;
+}
+
 function renderVennSvg(leftLabel, rightLabel) {
   return `
     <div class="venn-box">
@@ -26,14 +39,19 @@ function renderVennSvg(leftLabel, rightLabel) {
   `;
 }
 
+function extractClueKey(clueText, idx) {
+  const m = String(clueText || "").trim().match(/^(\d+)[)\.\-:]/);
+  return m ? m[1] : String(idx + 1);
+}
+
 function renderQuestionContent(question, currentAnswer, onAnswerChange) {
   const p = question.payload || {};
   const qType = question.q_type;
   const typeMeta = QUESTION_TYPE_MAP[qType] || { label: qType };
+  question._cellMap = question._cellMap || {};
 
   const container = document.createElement("div");
 
-  // Header badge row
   container.innerHTML = `
     <div class="badge-row" style="margin-top:0;">
       <span class="badge">${question.order_num}-savol</span>
@@ -43,7 +61,6 @@ function renderQuestionContent(question, currentAnswer, onAnswerChange) {
     <div class="q-prompt">${esc(p.prompt || "")}</div>
   `;
 
-  // Image if map_image
   if (qType === "map_image" && p.image_url) {
     const img = document.createElement("img");
     img.src = resolveMediaUrl(p.image_url);
@@ -52,7 +69,6 @@ function renderQuestionContent(question, currentAnswer, onAnswerChange) {
     container.appendChild(img);
   }
 
-  // Numbered items for chronology / multi_select / map_image
   if ((qType === "chronology" || qType === "multi_select" || qType === "map_image") && Array.isArray(p.items) && p.items.length) {
     const box = document.createElement("div");
     box.className = "q-items-box";
@@ -60,7 +76,6 @@ function renderQuestionContent(question, currentAnswer, onAnswerChange) {
     container.appendChild(box);
   }
 
-  // Matching (two columns)
   if (qType === "matching") {
     const grid = document.createElement("div");
     grid.className = "match-grid";
@@ -70,32 +85,100 @@ function renderQuestionContent(question, currentAnswer, onAnswerChange) {
     container.appendChild(grid);
   }
 
-  // Table match or Matrix fill
   if ((qType === "table_match" || qType === "matrix_fill") && Array.isArray(p.rows)) {
     const wrap = document.createElement("div");
     wrap.className = "table-wrap";
     const headers = (p.headers || []).map(h => `<th>${esc(h)}</th>`).join("");
     const rowsHtml = p.rows.map(row => {
       const cells = row.map(cell => {
-        const val = String(cell ?? "");
-        const isBlankLetter = qType === "matrix_fill" && /^[a-z]$/.test(val.trim());
-        return `<td>${isBlankLetter ? `<span class="cell-blank">${esc(val)}</span>` : esc(val)}</td>`;
+        const val = String(cell ?? "").trim();
+        const isBlankLetter = qType === "matrix_fill" && /^[a-z]$/.test(val);
+        if (isBlankLetter) {
+          const picked = question._cellMap[val];
+          const label = picked ? `${val}: ${picked.key}` : `${val} [tanlash]`;
+          return `<td><button type="button" class="cell-blank-btn ${picked ? "filled" : ""}" data-cell-key="${esc(val)}">${esc(label)}</button></td>`;
+        }
+        return `<td>${esc(cell ?? "")}</td>`;
       }).join("");
       return `<tr>${cells}</tr>`;
     }).join("");
     wrap.innerHTML = `<table class="data-table"><thead><tr>${headers}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
     container.appendChild(wrap);
 
-    if (qType === "matrix_fill" && Array.isArray(p.clues) && p.clues.length) {
-      const cluesBox = document.createElement("div");
-      cluesBox.className = "q-items-box";
-      cluesBox.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">Ma'lumotlar:</div>` +
-        p.clues.map(c => `<div>${esc(c)}</div>`).join("");
-      container.appendChild(cluesBox);
+    if (qType === "matrix_fill") {
+      const summaryDiv = document.createElement("div");
+      summaryDiv.className = "badge-row";
+      summaryDiv.id = "matrixPickSummary";
+
+      function refreshMatrixUI() {
+        wrap.querySelectorAll("[data-cell-key]").forEach(btn => {
+          const k = btn.dataset.cellKey;
+          const picked = question._cellMap[k];
+          btn.textContent = picked ? `${k}: ${picked.key}` : `${k} [tanlash]`;
+          btn.classList.toggle("filled", Boolean(picked));
+        });
+        const entries = Object.entries(question._cellMap).sort((a, b) => a[0].localeCompare(b[0]));
+        summaryDiv.innerHTML = entries.length
+          ? entries.map(([k, v]) => `<span class="badge green">${esc(k)} → ${esc(v.key)}</span>`).join("")
+          : `<span style="font-size:12px;color:var(--hint);">💡 Jadvaldagi <b>a, b, c...</b> katakchalarni bosib, mos gapni tugma orqali tanlang.</span>`;
+      }
+
+      wrap.querySelectorAll("[data-cell-key]").forEach(btn => {
+        btn.onclick = () => {
+          const cellKey = btn.dataset.cellKey;
+          const clues = p.clues || [];
+          if (!clues.length) {
+            showToast("Bu savolda ma'lumotlar ro'yxati kiritilmagan.");
+            return;
+          }
+          const currentPick = question._cellMap[cellKey]?.key;
+          const buttonsHtml = clues.map((c, idx) => {
+            const numKey = extractClueKey(c, idx);
+            return `<button type="button" class="clue-pick-btn ${currentPick === numKey ? "active" : ""}" data-pick-idx="${idx}">${esc(c)}</button>`;
+          }).join("");
+
+          openModal(
+            `Katak "${cellKey}" uchun gapni tanlang`,
+            `
+              <div style="max-height:55vh;overflow-y:auto;">${buttonsHtml}</div>
+              <button type="button" class="btn btn-secondary btn-sm" id="clearCellPick" style="margin-top:8px;width:100%;">Tozalash</button>
+            `
+          );
+
+          modalBody.querySelectorAll("[data-pick-idx]").forEach(pickBtn => {
+            pickBtn.onclick = () => {
+              const idx = Number(pickBtn.dataset.pickIdx);
+              const text = clues[idx];
+              const numKey = extractClueKey(text, idx);
+              question._cellMap[cellKey] = { key: numKey, text };
+              closeModal();
+              refreshMatrixUI();
+            };
+          });
+          const clrBtn = document.getElementById("clearCellPick");
+          if (clrBtn) {
+            clrBtn.onclick = () => {
+              delete question._cellMap[cellKey];
+              closeModal();
+              refreshMatrixUI();
+            };
+          }
+        };
+      });
+
+      refreshMatrixUI();
+      container.appendChild(summaryDiv);
+
+      if (Array.isArray(p.clues) && p.clues.length) {
+        const cluesBox = document.createElement("div");
+        cluesBox.className = "q-items-box";
+        cluesBox.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">Ma'lumotlar:</div>` +
+          p.clues.map(c => `<div>${esc(c)}</div>`).join("");
+        container.appendChild(cluesBox);
+      }
     }
   }
 
-  // Euler-Venn
   if (qType === "venn") {
     const vennEl = document.createElement("div");
     vennEl.innerHTML = renderVennSvg(p.left_label || "I", p.right_label || "II");
@@ -109,7 +192,6 @@ function renderQuestionContent(question, currentAnswer, onAnswerChange) {
     }
   }
 
-  // Triple match
   if (qType === "triple_match") {
     const box = document.createElement("div");
     box.className = "q-items-box";
@@ -121,7 +203,6 @@ function renderQuestionContent(question, currentAnswer, onAnswerChange) {
     container.appendChild(box);
   }
 
-  // Answer input area
   if (qType === "open_ab") {
     const curObj = (currentAnswer && typeof currentAnswer === "object") ? currentAnswer : { a: "", b: "" };
     const wrap = document.createElement("div");

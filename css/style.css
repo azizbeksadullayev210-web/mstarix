@@ -724,3 +724,68 @@ body {
   font-size: 13px;
   white-space: pre-line;
 }
+
+/* Interactive blank cells for matrix_fill */
+.cell-blank-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-sec));
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.cell-blank-btn.filled {
+  border-style: solid;
+  border-color: var(--success);
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--success);
+}
+
+.clue-pick-btn {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+.clue-pick-btn:hover, .clue-pick-btn.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-sec));
+}
+
+.grade-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.grade-Aplus, .grade-A { background: rgba(16, 185, 129, 0.18); color: #10b981; }
+.grade-Bplus, .grade-B { background: rgba(59, 130, 246, 0.18); color: #3b82f6; }
+.grade-Cplus, .grade-C { background: rgba(245, 158, 11, 0.18); color: #f59e0b; }
+.grade-none { background: rgba(148, 163, 184, 0.16); color: var(--hint); }
+
+@media (max-width: 560px) {
+  .icon-pill span { display: none; }
+}

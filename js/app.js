@@ -1,9 +1,10 @@
 /**
  * Main Telegram Mini App controller:
- * - Home: Testlar list (filter/search) + bottom "Test qo'shish" button
- * - Test Runner: Modern timed exam UI with palette & auto-submit
- * - Results & Breakdown
- * - My Tests (pending/approved/draft) & History
+ * - Home: Testlar list + test_code quick open + bottom "Test qo'shish" button
+ * - Test Runner: Interactive matrix cells, timer, palette, auto-submit
+ * - Results & Breakdown: Rasch status / Milliy Sertifikat grades (A+..C) + explanations
+ * - Global Leaderboard with A+..C grades
+ * - Admin WebApp Panel (Approve, Draft, Edit, Schedule Doimiy/Muddatli, Calculate Rasch, Delete)
  */
 const tg = window.Telegram && window.Telegram.WebApp;
 if (tg) {
@@ -17,6 +18,7 @@ const userSubtitle = document.getElementById("userSubtitle");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const modalTitle = document.getElementById("modalTitle");
 const modalBody = document.getElementById("modalBody");
+const btnAdminPanel = document.getElementById("btnAdminPanel");
 
 let currentUser = null;
 let homeModeFilter = "";
@@ -28,7 +30,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.remove("hidden");
   clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.add("hidden"), 3000);
+  el._t = setTimeout(() => el.classList.add("hidden"), 3200);
 }
 
 function openModal(title, html) {
@@ -67,6 +69,9 @@ async function loadProfile() {
   try {
     currentUser = await apiRequest("/api/me");
     userSubtitle.textContent = currentUser.full_name || "Ishtirokchi";
+    if (currentUser.is_admin && btnAdminPanel) {
+      btnAdminPanel.classList.remove("hidden");
+    }
   } catch (err) {
     userSubtitle.textContent = "Ulanish xatosi";
     mainView.innerHTML = `
@@ -91,7 +96,8 @@ async function renderHome() {
     </div>
 
     <div class="search-row">
-      <input id="homeSearch" class="input" placeholder="🔍 Test nomi yoki fan bo'yicha qidirish..." value="${esc(homeSearchQuery)}" />
+      <input id="homeSearch" class="input" placeholder="🔍 Test nomi, fan yoki kod (MS1001)..." value="${esc(homeSearchQuery)}" />
+      <button class="btn btn-secondary btn-sm" id="btnOpenByCode" style="white-space:nowrap;">🔑 Kod bilan</button>
     </div>
 
     <div class="tabs">
@@ -114,6 +120,28 @@ async function renderHome() {
   searchInp.oninput = () => {
     homeSearchQuery = searchInp.value;
     fetchAndRenderTests();
+  };
+
+  mainView.querySelector("#btnOpenByCode").onclick = () => {
+    openModal(
+      "🔑 Test kodi orqali kirish",
+      `
+        <p style="font-size:13px;color:var(--hint);margin-top:0;">Kanaldagi PDF yoki test kodini kiriting (masalan: <code>MS1001</code>):</p>
+        <input class="input" id="mCodeInput" placeholder="Test kodi..." />
+        <button class="btn btn-primary" id="mCodeGo" style="width:100%;margin-top:10px;">Ochish ➡️</button>
+      `
+    );
+    document.getElementById("mCodeGo").onclick = async () => {
+      const code = document.getElementById("mCodeInput").value.trim();
+      if (!code) return;
+      try {
+        const res = await apiRequest(`/api/tests/by-code/${encodeURIComponent(code)}`);
+        closeModal();
+        startExam(res.test.id);
+      } catch (err) {
+        showToast("❌ " + err.message);
+      }
+    };
   };
 
   await fetchAndRenderTests();
@@ -146,7 +174,9 @@ async function fetchAndRenderTests() {
         <div class="test-card-head">
           <div>
             <h3 class="test-title">${esc(t.title)}</h3>
-            <div style="font-size:12px;color:var(--hint);">Muallif: ${esc(t.creator_name || "Admin")}</div>
+            <div style="font-size:12px;color:var(--hint);">
+              Muallif: ${esc(t.creator_name || "Admin")} ${t.test_code ? `• Kod: <b>${esc(t.test_code)}</b>` : ""}
+            </div>
           </div>
           <span class="badge ${t.mode === "mock" ? "" : "green"}">
             ${t.mode === "mock" ? "🎯 Mock 45" : `📚 ${t.question_count} savol`}
@@ -158,8 +188,10 @@ async function fetchAndRenderTests() {
         <div class="badge-row">
           <span class="badge neutral">📖 ${esc(t.subject)}</span>
           <span class="badge neutral">⏱ ${t.duration_minutes} daqiqa</span>
-          <span class="badge neutral">🏆 ${t.total_points} ball</span>
-          <span class="badge neutral">👥 ${t.attempt_count || 0} marta yechilgan</span>
+          <span class="badge ${t.schedule_type === "timed" ? "amber" : "neutral"}">
+            ${t.schedule_type === "timed" ? "⏳ Muddatli (Rasch)" : "♾ Doimiy"}
+          </span>
+          <span class="badge neutral">👥 ${t.attempt_count || 0} urinish</span>
         </div>
 
         <div class="btn-row">
@@ -174,14 +206,14 @@ async function fetchAndRenderTests() {
     });
 
     box.querySelectorAll("[data-board]").forEach(b => {
-      b.onclick = () => showLeaderboard(Number(b.dataset.board), b.dataset.title);
+      b.onclick = () => showTestLeaderboard(Number(b.dataset.board), b.dataset.title);
     });
   } catch (err) {
     box.innerHTML = `<div class="card">Xatolik: ${esc(err.message)}</div>`;
   }
 }
 
-async function showLeaderboard(testId, title) {
+async function showTestLeaderboard(testId, title) {
   try {
     const res = await apiRequest(`/api/tests/${testId}/leaderboard`);
     const rows = res.leaderboard || [];
@@ -190,14 +222,68 @@ async function showLeaderboard(testId, title) {
       return;
     }
     const html = rows.map((r, i) => `
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);gap:8px;">
         <div><b>${i + 1}.</b> ${esc(r.full_name)}</div>
-        <div><span class="badge green">${r.best_score} / ${r.max_score} (${r.best_percent}%)</span></div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="badge green">${r.best_display_score ?? r.best_score} ball</span>
+          ${gradeBadgeHtml(r.grade_level)}
+        </div>
       </div>
     `).join("");
     openModal(`🏆 ${title}`, html);
   } catch (err) {
     showToast("❌ " + err.message);
+  }
+}
+
+async function renderGlobalLeaderboard() {
+  stopExamTimer();
+  setBottomBarVisible(true);
+  mainView.innerHTML = `<div class="empty-state">Reyting yuklanmoqda...</div>`;
+
+  try {
+    const res = await apiRequest("/api/leaderboard");
+    const rows = res.leaderboard || [];
+
+    mainView.innerHTML = `
+      <div class="test-card-head" style="margin-bottom:12px;">
+        <h2 style="margin:0;font-size:18px;">🏆 Foydalanuvchilar reytingi</h2>
+        <button class="btn btn-secondary btn-sm" id="lbHome">Orqaga</button>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:700;font-size:13px;margin-bottom:8px;">Milliy Sertifikat daraja shkalasi:</div>
+        <div class="badge-row" style="margin:0;">
+          <span class="badge green">🔹 70+ ball — A+</span>
+          <span class="badge green">🔹 65–69,9 — A</span>
+          <span class="badge">🔹 60–64,9 — B+</span>
+          <span class="badge">🔹 55–59,9 — B</span>
+          <span class="badge amber">🔹 50–54,9 — C+</span>
+          <span class="badge amber">🔹 46–49,9 — C</span>
+        </div>
+      </div>
+
+      <div class="card">
+        ${!rows.length ? `<div class="empty-state">Hali natijalar yo'q.</div>` : rows.map((r, idx) => {
+          const medal = idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : `${idx + 1}.`;
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);gap:10px;">
+              <div>
+                <div style="font-weight:700;font-size:14px;">${medal} ${esc(r.full_name)}</div>
+                <div style="font-size:12px;color:var(--hint);">${r.tests_solved} ta test • O'rtacha: ${r.avg_score} ball</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="badge green">${r.top_score} ball</span>
+                ${gradeBadgeHtml(r.grade_level)}
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+    document.getElementById("lbHome").onclick = renderHome;
+  } catch (err) {
+    mainView.innerHTML = `<div class="card">Xatolik: ${esc(err.message)}</div>`;
   }
 }
 
@@ -386,6 +472,11 @@ function renderResultScreen(test, questions, result) {
       <div class="card" style="text-align:center;">
         <div class="score-circle" style="--pct:${result.percent}%;" data-label="${result.percent}%"></div>
         <h2 style="margin:0 0 6px;">Natija: ${result.score} / ${result.max_score} ball</h2>
+        <div style="margin-bottom:8px;">
+          ${result.is_timed_pending_rasch
+            ? `<span class="badge amber">⏳ Muddatli (Rasch): yakuniy Rasch balli muddat tugagach hisoblanadi</span>`
+            : `Standart ball: <b>${result.standard_score}</b> ${gradeBadgeHtml(result.grade_level)}`}
+        </div>
         <p style="margin:0 0 14px;font-size:13px;color:var(--hint);">
           ${esc(test.title)} • ${result.correct_count}/${result.total_count} ta to'liq to'g'ri
         </p>
@@ -471,7 +562,7 @@ async function renderMyTests() {
             <div class="test-card-head">
               <div>
                 <h3 class="test-title">${esc(t.title)}</h3>
-                <div style="font-size:12px;color:var(--hint);">${esc(t.subject)} • ${t.question_count} savol • ${t.duration_minutes} daq</div>
+                <div style="font-size:12px;color:var(--hint);">${esc(t.subject)} • ${t.question_count} savol • ${t.duration_minutes} daq • Kod: <b>${esc(t.test_code || "")}</b></div>
               </div>
               <span class="badge ${st.cls}">${st.label}</span>
             </div>
@@ -526,14 +617,129 @@ async function renderHistory() {
           <div class="test-card-head">
             <div>
               <div style="font-weight:700;font-size:15px;">${esc(a.test_title)}</div>
-              <div style="font-size:12px;color:var(--hint);">${esc(a.test_subject)} • ${a.correct_count}/${a.total_count} to'g'ri • ${formatSeconds(a.duration_seconds)}</div>
+              <div style="font-size:12px;color:var(--hint);">
+                ${esc(a.test_subject)} • ${a.correct_count}/${a.total_count} to'g'ri • ${formatSeconds(a.duration_seconds)}
+                ${a.is_timed_valid && !a.rasch_calculated ? " • ⏳ Rasch kutilmoqda" : ""}
+                ${a.rasch_score ? ` • Rasch: <b>${a.rasch_score}</b>` : ""}
+              </div>
             </div>
-            <span class="badge green">${a.score} / ${a.max_score} (${a.percent}%)</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="badge green">${a.rasch_score ?? a.display_score ?? a.score} ball</span>
+              ${a.grade_level ? gradeBadgeHtml(a.grade_level) : ""}
+            </div>
           </div>
         </div>
       `).join("")}
     `;
     document.getElementById("hHome").onclick = renderHome;
+  } catch (err) {
+    mainView.innerHTML = `<div class="card">Xatolik: ${esc(err.message)}</div>`;
+  }
+}
+
+async function renderAdminPanel() {
+  stopExamTimer();
+  setBottomBarVisible(false);
+  mainView.innerHTML = `<div class="empty-state">Admin panel yuklanmoqda...</div>`;
+
+  try {
+    const data = await apiRequest("/api/admin/tests");
+    const tests = data.tests || [];
+    const stats = data.stats || {};
+    const statusMap = {
+      approved: { label: "✅ Tasdiqlangan", cls: "green" },
+      pending: { label: "⏳ Kutilmoqda", cls: "amber" },
+      draft: { label: "📝 Qoralama", cls: "red" }
+    };
+
+    mainView.innerHTML = `
+      <div class="test-card-head" style="margin-bottom:12px;">
+        <h2 style="margin:0;font-size:18px;">⚙️ Admin Boshqaruvi</h2>
+        <button class="btn btn-secondary btn-sm" id="admHome">Orqaga</button>
+      </div>
+
+      <div class="card">
+        <div class="badge-row" style="margin:0;">
+          <span class="badge">👥 ${stats.users || 0} foydalanuvchi</span>
+          <span class="badge green">✅ ${stats.tests_approved || 0} faol</span>
+          <span class="badge amber">⏳ ${stats.tests_pending || 0} kutilmoqda</span>
+          <span class="badge red">📝 ${stats.tests_draft || 0} qoralama</span>
+          <span class="badge neutral">📊 ${stats.attempts || 0} urinish</span>
+        </div>
+      </div>
+
+      ${tests.map(t => {
+        const st = statusMap[t.status] || { label: t.status, cls: "neutral" };
+        return `
+          <div class="card">
+            <div class="test-card-head">
+              <div>
+                <h3 class="test-title">#${t.id} ${esc(t.title)}</h3>
+                <div style="font-size:12px;color:var(--hint);">
+                  Kod: <b>${esc(t.test_code || "—")}</b> • ${t.is_blanka ? "📄 Blanka" : `${t.question_count} savol`} • ⏱ ${t.duration_minutes} daq
+                </div>
+                <div style="font-size:12px;color:var(--hint);">
+                  ${t.schedule_type === "timed"
+                    ? `⏱ Muddatli (Rasch): ${esc(t.starts_at || "—")} → ${esc(t.ends_at || "—")} ${t.rasch_calculated ? "✅" : "⏳"}`
+                    : "♾ Doimiy (oddiy ball)"}
+                </div>
+              </div>
+              <span class="badge ${st.cls}">${st.label}</span>
+            </div>
+
+            <div class="btn-row" style="margin-top:10px;">
+              ${t.status !== "approved" ? `<button class="btn btn-success btn-sm" data-adm-status="${t.id}:approved">✅ Tasdiqlash</button>` : ""}
+              ${t.status !== "draft" ? `<button class="btn btn-secondary btn-sm" data-adm-status="${t.id}:draft">📝 Qoralama</button>` : ""}
+              <button class="btn btn-primary btn-sm" data-adm-edit="${t.id}">✏️ Tahrirlash</button>
+              ${t.schedule_type === "timed" ? `<button class="btn btn-secondary btn-sm" data-adm-rasch="${t.id}">📊 Rasch hisoblash</button>` : ""}
+              <button class="btn btn-danger btn-sm" data-adm-del="${t.id}">🗑 O'chirish</button>
+            </div>
+          </div>
+        `;
+      }).join("")}
+    `;
+
+    document.getElementById("admHome").onclick = renderHome;
+
+    mainView.querySelectorAll("[data-adm-status]").forEach(b => {
+      b.onclick = async () => {
+        const [tid, st] = b.dataset.admStatus.split(":");
+        await apiRequest(`/api/admin/tests/${tid}`, {
+          method: "PUT",
+          body: JSON.stringify({ status: st })
+        });
+        showToast("✅ Holat yangilandi");
+        renderAdminPanel();
+      };
+    });
+
+    mainView.querySelectorAll("[data-adm-edit]").forEach(b => {
+      b.onclick = async () => {
+        const full = await apiRequest(`/api/admin/tests/${b.dataset.admEdit}`);
+        setBottomBarVisible(false);
+        renderTestBuilder(mainView, () => renderAdminPanel(), full);
+      };
+    });
+
+    mainView.querySelectorAll("[data-adm-rasch]").forEach(b => {
+      b.onclick = async () => {
+        try {
+          const r = await apiRequest(`/api/admin/tests/${b.dataset.admRasch}/calculate-rasch`, { method: "POST" });
+          showToast("✅ " + r.message);
+          renderAdminPanel();
+        } catch (err) {
+          showToast("❌ " + err.message);
+        }
+      };
+    });
+
+    mainView.querySelectorAll("[data-adm-del]").forEach(b => {
+      b.onclick = async () => {
+        await apiRequest(`/api/tests/${b.dataset.admDel}`, { method: "DELETE" });
+        showToast("🗑 Test o'chirildi");
+        renderAdminPanel();
+      };
+    });
   } catch (err) {
     mainView.innerHTML = `<div class="card">Xatolik: ${esc(err.message)}</div>`;
   }
@@ -549,8 +755,10 @@ function openBuilderFlow() {
 }
 
 document.getElementById("goHomeBtn").onclick = renderHome;
+document.getElementById("btnLeaderboard").onclick = renderGlobalLeaderboard;
 document.getElementById("btnMyTests").onclick = renderMyTests;
 document.getElementById("btnHistory").onclick = renderHistory;
+document.getElementById("btnAdminPanel").onclick = renderAdminPanel;
 document.getElementById("btnAddTestMain").onclick = openBuilderFlow;
 
 (async function boot() {
