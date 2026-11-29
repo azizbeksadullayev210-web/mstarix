@@ -950,19 +950,40 @@ async function renderWallet() {
           </span>
         </div>
         <div style="font-size:12px;color:var(--hint);margin-bottom:10px;">
-          Obuna narxi: <b>${formatSum(w.sub_price)}</b> / <b>${w.sub_days} kun</b> — obunachilar barcha pullik testlarni bepul yechadi.
+          Obuna narxi: <b>${formatSum(w.sub_price)}</b> yoki <b>${w.sub_stars || 100} ⭐️ Stars</b> / <b>${w.sub_days} kun</b> — obunachilar barcha pullik testlarni bepul yechadi.
         </div>
-        <button class="btn btn-success" id="wBuySub" style="width:100%;">
-          💎 Obunani faollashtirish (${formatSum(w.sub_price)})
-        </button>
+        <div class="btn-row">
+          <button class="btn btn-success" id="wBuySub" style="flex:1;">
+            💎 Balansdan (${formatSum(w.sub_price)})
+          </button>
+          <button class="btn btn-primary" id="wStarsSub" style="flex:1;">
+            ⭐️ Stars bilan (${w.sub_stars || 100} ⭐️)
+          </button>
+        </div>
       </div>
 
       <div class="card">
-        <h3 style="margin:0 0 8px;font-size:15px;">💳 Balansni to'ldirish</h3>
+        <h3 style="margin:0 0 6px;font-size:15px;">⭐️ Telegram Stars (Avtomatik)</h3>
+        <div style="font-size:12px;color:var(--hint);margin-bottom:10px;">
+          Kurs: <b>1 ⭐️ = ${formatSum(w.stars_rate || 200)}</b> • To'lovdan so'ng darhol hisobga tushadi.
+        </div>
+        <div class="duration-chips" style="margin-bottom:10px;">
+          ${[25, 50, 100, 250].map(s => `
+            <button type="button" class="chip" data-wstars="${s}">${s} ⭐️ (${((s * (w.stars_rate || 200)) / 1000)}k)</button>
+          `).join("")}
+        </div>
+        <div class="search-row" style="margin-bottom:0;">
+          <input type="number" min="1" max="25000" id="wStarsInput" class="input" value="100" />
+          <button class="btn btn-primary btn-sm" id="wStarsTopupBtn" style="white-space:nowrap;">⭐️ To'lash</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:15px;">💳 Click / Uzum Pay / Karta orqali</h3>
         <div class="field-group">
           <label class="field-label">To'lov usuli</label>
           <div class="btn-row" id="wMethodRow">
-            ${["Click", "Payme", "Uzum Pay", "Karta orqali"].map(m => `
+            ${["Click", "Uzum Pay", "Karta orqali"].map(m => `
               <button type="button" class="chip ${m === chosenMethod ? "active" : ""}" data-wm="${esc(m)}">${esc(m)}</button>
             `).join("")}
           </div>
@@ -970,11 +991,11 @@ async function renderWallet() {
         <div class="field-group">
           <label class="field-label">Summa (so'm)</label>
           <div class="duration-chips" style="margin-bottom:8px;">
-            ${[10000, 30000, 50000, 100000].map(v => `
+            ${[20000, 30000, 50000, 100000].map(v => `
               <button type="button" class="chip" data-wa="${v}">${v.toLocaleString("uz-UZ")}</button>
             `).join("")}
           </div>
-          <input type="number" min="1000" step="1000" id="wAmount" class="input" value="30000" />
+          <input type="number" min="1000" step="1000" id="wAmount" class="input" value="20000" />
         </div>
         <div class="field-group">
           <label class="field-label">Izoh / chek raqami (ixtiyoriy)</label>
@@ -1017,6 +1038,45 @@ async function renderWallet() {
         document.getElementById("wAmount").value = b.dataset.wa;
       };
     });
+
+    async function openStarsInvoice(purpose, starsAmount) {
+      try {
+        const res = await apiRequest("/api/wallet/stars-invoice", {
+          method: "POST",
+          body: JSON.stringify({ purpose, stars_amount: starsAmount })
+        });
+        if (tg && typeof tg.openInvoice === "function") {
+          tg.openInvoice(res.invoice_link, async status => {
+            if (status === "paid") {
+              showToast("✅ Stars to'lovi muvaffaqiyatli qabul qilindi!");
+              setTimeout(async () => { await loadProfile(); renderWallet(); }, 800);
+            } else if (status === "cancelled") {
+              showToast("To'lov bekor qilindi");
+            }
+          });
+        } else {
+          openExternalUrl(res.invoice_link);
+        }
+      } catch (err) {
+        showToast("❌ " + err.message);
+      }
+    }
+
+    mainView.querySelectorAll("[data-wstars]").forEach(b => {
+      b.onclick = () => {
+        document.getElementById("wStarsInput").value = b.dataset.wstars;
+      };
+    });
+
+    document.getElementById("wStarsSub").onclick = () => openStarsInvoice("subscription", w.sub_stars || 100);
+    document.getElementById("wStarsTopupBtn").onclick = () => {
+      const s = Number(document.getElementById("wStarsInput").value || 0);
+      if (s < 1) {
+        showToast("⚠️ Kamida 1 ⭐️ kiriting");
+        return;
+      }
+      openStarsInvoice("topup", s);
+    };
 
     document.getElementById("wBuySub").onclick = async () => {
       try {
@@ -1302,10 +1362,10 @@ async function renderAdminPanel() {
     } else if (adminActiveTab === "finance") {
       const res = await apiRequest("/api/admin/topups?status=pending");
       const topups = res.topups || [];
-      const st = res.settings || { sub_price: 30000, sub_days: 30 };
+      const st = res.settings || { sub_price: 20000, sub_days: 30, stars_rate: 200 };
       mainView.innerHTML = tabsHtml + `
         <div class="card">
-          <h3 style="margin:0 0 10px;font-size:15px;">💎 Obuna sozlamalari</h3>
+          <h3 style="margin:0 0 10px;font-size:15px;">💎 Obuna va Stars sozlamalari</h3>
           <div class="match-grid">
             <div class="field-group">
               <label class="field-label">Obuna narxi (so'm)</label>
@@ -1315,6 +1375,10 @@ async function renderAdminPanel() {
               <label class="field-label">Muddat (kun)</label>
               <input type="number" id="setSubDays" class="input" value="${st.sub_days}" />
             </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label">1 ⭐️ Stars kursi (so'm)</label>
+            <input type="number" id="setStarsRate" class="input" value="${st.stars_rate || 200}" />
           </div>
           <button class="btn btn-primary btn-sm" id="saveSetBtn">💾 Saqlash</button>
         </div>
@@ -1363,10 +1427,11 @@ async function renderAdminPanel() {
           method: "PUT",
           body: JSON.stringify({
             sub_price: Number(document.getElementById("setSubPrice").value || 0),
-            sub_days: Number(document.getElementById("setSubDays").value || 30)
+            sub_days: Number(document.getElementById("setSubDays").value || 30),
+            stars_rate: Number(document.getElementById("setStarsRate").value || 200)
           })
         });
-        showToast("✅ Obuna sozlamalari saqlandi");
+        showToast("✅ Obuna va Stars sozlamalari saqlandi");
         loadProfile();
       };
 
