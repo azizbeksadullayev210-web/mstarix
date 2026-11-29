@@ -66,32 +66,26 @@ function formatSeconds(sec) {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-async function downloadCertificatePdf(attemptId) {
-  try {
-    const headers = new Headers();
-    const initData = getInitDataHeader();
-    if (initData) headers.set("X-Telegram-Init-Data", initData);
-    const res = await fetch(`${API_BASE}/api/attempts/${attemptId}/certificate.pdf`, { headers });
-    if (!res.ok) throw new Error("Sertifikatni yuklab bo'lmadi");
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Sertifikat_${attemptId}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    showToast("📄 PDF sertifikat yuklandi!");
-  } catch (err) {
-    showToast("❌ " + err.message);
+function formatSum(val) {
+  return `${Number(val || 0).toLocaleString("uz-UZ")} so'm`;
+}
+
+function openExternalUrl(url) {
+  if (!url) return;
+  if (tg && url.startsWith("https://t.me/") && typeof tg.openTelegramLink === "function") {
+    tg.openTelegramLink(url);
+  } else if (tg && typeof tg.openLink === "function") {
+    tg.openLink(url);
+  } else {
+    window.open(url, "_blank", "noopener");
   }
 }
 
 async function loadProfile() {
   try {
     currentUser = await apiRequest("/api/me");
-    userSubtitle.textContent = currentUser.full_name || "Ishtirokchi";
+    const balStr = formatSum(currentUser.balance || 0);
+    userSubtitle.textContent = `${currentUser.full_name || "Ishtirokchi"} • ${balStr}`;
     if (currentUser.is_admin) {
       btnAdminPanel?.classList.remove("hidden");
       btnMyTests?.classList.remove("hidden");
@@ -109,15 +103,88 @@ async function loadProfile() {
   }
 }
 
+async function renderAdBannerSlot() {
+  const slot = document.getElementById("adBannerSlot");
+  if (!slot) return;
+  try {
+    const res = await apiRequest("/api/ads/active");
+    const ads = res.ads || [];
+    if (!ads.length) {
+      slot.innerHTML = "";
+      return;
+    }
+    slot.innerHTML = ads.map(ad => `
+      <div class="ad-banner-card">
+        ${ad.image_url ? `<img class="ad-banner-img" src="${esc(resolveMediaUrl(ad.image_url))}" alt="${esc(ad.title)}" />` : ""}
+        <div class="ad-banner-body">
+          <h3 class="ad-banner-title">${esc(ad.title)}</h3>
+          ${ad.body ? `<p class="ad-banner-text">${esc(ad.body)}</p>` : ""}
+          ${ad.button_text && ad.button_url
+            ? `<button type="button" class="btn btn-primary btn-sm" data-ad-url="${esc(ad.button_url)}">${esc(ad.button_text)} ↗️</button>`
+            : ""}
+        </div>
+      </div>
+    `).join("");
+
+    slot.querySelectorAll("[data-ad-url]").forEach(btn => {
+      btn.onclick = () => openExternalUrl(btn.dataset.adUrl);
+    });
+  } catch (_) {
+    slot.innerHTML = "";
+  }
+}
+
+function promptPurchaseTest(test, onUnlocked) {
+  const price = Number(test.price || 0);
+  const bal = Number(currentUser?.balance || 0);
+  const canAfford = bal >= price;
+  openModal(
+    "🔒 Pullik testni ochish",
+    `
+      <div style="font-size:14px;margin-bottom:10px;"><b>${esc(test.title)}</b></div>
+      <div class="badge-row" style="margin:0 0 12px;">
+        <span class="badge amber">💎 Narxi: ${formatSum(price)}</span>
+        <span class="badge ${canAfford ? "green" : "red"}">💰 Balansingiz: ${formatSum(bal)}</span>
+      </div>
+      <p style="font-size:12px;color:var(--hint);margin-top:0;">
+        Yoki oylik obuna olsangiz, platformadagi barcha pullik testlarni bepul ishlaysiz!
+      </p>
+      <div class="btn-row">
+        ${canAfford
+          ? `<button class="btn btn-success" id="mBuyTestGo" style="flex:1;">🔓 Sotib olish (${formatSum(price)})</button>`
+          : `<button class="btn btn-primary" id="mGoWallet" style="flex:1;">💳 Balansni to'ldirish</button>`}
+        <button class="btn btn-secondary" id="mGoWalletSub">💎 Obuna</button>
+      </div>
+    `
+  );
+  const buyBtn = document.getElementById("mBuyTestGo");
+  if (buyBtn) {
+    buyBtn.onclick = async () => {
+      buyBtn.disabled = true;
+      try {
+        const res = await apiRequest(`/api/wallet/buy-test/${test.id}`, { method: "POST" });
+        closeModal();
+        showToast("✅ " + res.message);
+        await loadProfile();
+        if (onUnlocked) onUnlocked();
+      } catch (err) {
+        showToast("❌ " + err.message);
+        buyBtn.disabled = false;
+      }
+    };
+  }
+  const gw = document.getElementById("mGoWallet");
+  if (gw) gw.onclick = () => { closeModal(); renderWallet(); };
+  const gs = document.getElementById("mGoWalletSub");
+  if (gs) gs.onclick = () => { closeModal(); renderWallet(); };
+}
+
 async function renderHome() {
   stopExamTimer();
   setBottomBarVisible(true);
 
   mainView.innerHTML = `
-    <div class="hero-banner">
-      <h1>🎯 Milliy Sertifikat Testlari</h1>
-      <p>Sinov (Mock 45), Tayyorgarlik (10–30) yoki kanalda berilgan test kodi (blanka) orqali ishlang.</p>
-    </div>
+    <div id="adBannerSlot"></div>
 
     <div class="search-row">
       <input id="homeSearch" class="input" placeholder="🔍 Test nomi, fan yoki kod..." value="${esc(homeSearchQuery)}" />
@@ -162,6 +229,10 @@ async function renderHome() {
       try {
         const res = await apiRequest(`/api/tests/by-code/${encodeURIComponent(code)}`);
         closeModal();
+        if (res.locked) {
+          promptPurchaseTest(res.test, () => startExam(res.test.id));
+          return;
+        }
         if (res.test.is_blanka) startBlankaExam(res.test, res.questions);
         else startExam(res.test.id);
       } catch (err) {
@@ -170,7 +241,7 @@ async function renderHome() {
     };
   };
 
-  await fetchAndRenderTests();
+  await Promise.all([renderAdBannerSlot(), fetchAndRenderTests()]);
 }
 
 async function fetchAndRenderTests() {
@@ -202,7 +273,13 @@ async function fetchAndRenderTests() {
       return;
     }
 
-    box.innerHTML = tests.map(t => `
+    box.innerHTML = tests.map(t => {
+      const price = Number(t.price || 0);
+      const locked = price > 0 && !t.has_access;
+      const priceBadge = price > 0
+        ? `<span class="badge ${t.has_access ? "green" : "amber"}">${t.has_access ? "✅ Ochiq" : `💎 ${formatSum(price)}`}</span>`
+        : `<span class="badge green">🆓 Bepul</span>`;
+      return `
       <div class="card">
         <div class="test-card-head">
           <div>
@@ -219,25 +296,33 @@ async function fetchAndRenderTests() {
         ${t.description ? `<p style="margin:6px 0 0;font-size:13px;color:var(--hint);">${esc(t.description)}</p>` : ""}
 
         <div class="badge-row">
+          ${priceBadge}
           <span class="badge neutral">📖 ${esc(t.subject)}</span>
-          <span class="badge neutral">⏱ ${t.duration_minutes} daqiqa</span>
+          <span class="badge neutral">⏱ ${t.duration_minutes} daq</span>
           <span class="badge ${t.schedule_type === "timed" ? "amber" : "neutral"}">
-            ${t.schedule_type === "timed" ? "⏳ Muddatli (Rasch)" : "♾ Doimiy"}
+            ${t.schedule_type === "timed" ? "⏳ Rasch" : "♾ Doimiy"}
           </span>
-          <span class="badge neutral">👥 ${t.attempt_count || 0} urinish</span>
+          <span class="badge neutral">👥 ${t.attempt_count || 0}</span>
         </div>
 
         <div class="btn-row">
-          <button class="btn btn-primary" data-start="${t.id}" data-blanka="${t.is_blanka ? 1 : 0}" style="flex:1;">
-            ${t.is_blanka ? "📝 Blankani to'ldirish" : "▶️ Testni boshlash"}
-          </button>
+          ${locked
+            ? `<button class="btn btn-primary" data-unlock="${t.id}" style="flex:1;">🔓 Sotib olish (${formatSum(price)})</button>`
+            : `<button class="btn btn-primary" data-start="${t.id}" style="flex:1;">${t.is_blanka ? "📝 Blankani to'ldirish" : "▶️ Testni boshlash"}</button>`}
           <button class="btn btn-secondary" data-board="${t.id}" data-title="${esc(t.title)}">🏆 Reyting</button>
         </div>
-      </div>
-    `).join("");
+      </div>`;
+    }).join("");
 
+    const testMap = Object.fromEntries(tests.map(t => [t.id, t]));
     box.querySelectorAll("[data-start]").forEach(b => {
       b.onclick = () => startExam(Number(b.dataset.start));
+    });
+    box.querySelectorAll("[data-unlock]").forEach(b => {
+      b.onclick = () => {
+        const t = testMap[Number(b.dataset.unlock)];
+        if (t) promptPurchaseTest(t, () => fetchAndRenderTests());
+      };
     });
 
     box.querySelectorAll("[data-board]").forEach(b => {
@@ -633,7 +718,6 @@ function renderResultScreen(test, questions, result, isMistakePractice = false) 
         <div class="btn-row" style="justify-content:center;">
           <button class="btn btn-primary" id="rHome">🏠 Asosiy menyu</button>
           ${!isMistakePractice ? `<button class="btn btn-secondary" id="rRetry">🔁 Qayta ishlash</button>` : ""}
-          ${result.attempt_id && !result.is_timed_pending_rasch ? `<button class="btn btn-success" id="rCert">📄 PDF Sertifikat</button>` : ""}
         </div>
       </div>
 
@@ -677,8 +761,6 @@ function renderResultScreen(test, questions, result, isMistakePractice = false) 
     document.getElementById("rHome").onclick = renderHome;
     const retryBtn = document.getElementById("rRetry");
     if (retryBtn) retryBtn.onclick = () => startExam(test.id);
-    const certBtn = document.getElementById("rCert");
-    if (certBtn) certBtn.onclick = () => downloadCertificatePdf(result.attempt_id);
     mainView.querySelectorAll("[data-rf]").forEach(btn => {
       btn.onclick = () => {
         breakdownFilter = btn.dataset.rf;
@@ -809,19 +891,11 @@ async function renderHistory() {
               ${a.grade_level ? gradeBadgeHtml(a.grade_level) : ""}
             </div>
           </div>
-          ${!(a.is_timed_valid && !a.rasch_calculated) ? `
-            <div class="btn-row" style="margin-top:8px;">
-              <button class="btn btn-secondary btn-sm" data-cert="${a.id}">📄 PDF Sertifikat</button>
-            </div>
-          ` : ""}
         </div>
       `).join("")}
     `;
 
     document.getElementById("hHome").onclick = renderHome;
-    mainView.querySelectorAll("[data-cert]").forEach(btn => {
-      btn.onclick = () => downloadCertificatePdf(Number(btn.dataset.cert));
-    });
     const pmBtn = document.getElementById("btnPracticeMistakes");
     if (pmBtn) {
       pmBtn.onclick = async () => {
@@ -844,23 +918,154 @@ async function renderHistory() {
   }
 }
 
+async function renderWallet() {
+  stopExamTimer();
+  setBottomBarVisible(false);
+  mainView.innerHTML = `<div class="empty-state">Balans ma'lumotlari yuklanmoqda...</div>`;
+
+  try {
+    const w = await apiRequest("/api/wallet");
+    let chosenMethod = "Click";
+    const reqs = w.topup_requests || [];
+    const reqBadge = {
+      pending: { label: "⏳ Kutilmoqda", cls: "amber" },
+      approved: { label: "✅ Tasdiqlandi", cls: "green" },
+      rejected: { label: "❌ Rad etildi", cls: "red" }
+    };
+
+    mainView.innerHTML = `
+      <div class="test-card-head" style="margin-bottom:12px;">
+        <h2 style="margin:0;font-size:18px;">💰 Balans va Obuna</h2>
+        <button class="btn btn-secondary btn-sm" id="wHome">Orqaga</button>
+      </div>
+
+      <div class="card">
+        <div style="font-size:12px;color:var(--hint);">Shaxsiy hisobingiz (ID: <code>${currentUser?.user_id || ""}</code>)</div>
+        <div style="font-size:26px;font-weight:800;margin:4px 0 8px;">${formatSum(w.balance)}</div>
+        <div class="badge-row" style="margin:0 0 12px;">
+          <span class="badge ${w.has_active_subscription ? "green" : "neutral"}">
+            ${w.has_active_subscription
+              ? `💎 Faol obuna: ${esc((w.subscription_until || "").slice(0, 16).replace("T", " "))} gacha`
+              : "🆓 Obuna faol emas"}
+          </span>
+        </div>
+        <div style="font-size:12px;color:var(--hint);margin-bottom:10px;">
+          Obuna narxi: <b>${formatSum(w.sub_price)}</b> / <b>${w.sub_days} kun</b> — obunachilar barcha pullik testlarni bepul yechadi.
+        </div>
+        <button class="btn btn-success" id="wBuySub" style="width:100%;">
+          💎 Obunani faollashtirish (${formatSum(w.sub_price)})
+        </button>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:15px;">💳 Balansni to'ldirish</h3>
+        <div class="field-group">
+          <label class="field-label">To'lov usuli</label>
+          <div class="btn-row" id="wMethodRow">
+            ${["Click", "Payme", "Uzum Pay", "Karta orqali"].map(m => `
+              <button type="button" class="chip ${m === chosenMethod ? "active" : ""}" data-wm="${esc(m)}">${esc(m)}</button>
+            `).join("")}
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Summa (so'm)</label>
+          <div class="duration-chips" style="margin-bottom:8px;">
+            ${[10000, 30000, 50000, 100000].map(v => `
+              <button type="button" class="chip" data-wa="${v}">${v.toLocaleString("uz-UZ")}</button>
+            `).join("")}
+          </div>
+          <input type="number" min="1000" step="1000" id="wAmount" class="input" value="30000" />
+        </div>
+        <div class="field-group">
+          <label class="field-label">Izoh / chek raqami (ixtiyoriy)</label>
+          <input id="wNote" class="input" placeholder="Masalan: Karta oxiri 4455..." />
+        </div>
+        <button class="btn btn-primary" id="wSendTopup" style="width:100%;">📤 To'ldirish so'rovini yuborish</button>
+      </div>
+
+      ${reqs.length ? `
+        <div class="card">
+          <h3 style="margin:0 0 8px;font-size:15px;">🧾 So'nggi so'rovlar</h3>
+          ${reqs.map(r => {
+            const b = reqBadge[r.status] || { label: r.status, cls: "neutral" };
+            return `
+              <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);gap:8px;">
+                <div>
+                  <div style="font-weight:700;font-size:14px;">${formatSum(r.amount)}</div>
+                  <div style="font-size:11px;color:var(--hint);">${esc(r.method)} • ${esc(String(r.created_at || "").slice(0, 16))}</div>
+                </div>
+                <span class="badge ${b.cls}">${b.label}</span>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      ` : ""}
+    `;
+
+    document.getElementById("wHome").onclick = renderHome;
+
+    mainView.querySelectorAll("[data-wm]").forEach(b => {
+      b.onclick = () => {
+        chosenMethod = b.dataset.wm;
+        mainView.querySelectorAll("[data-wm]").forEach(x => x.classList.remove("active"));
+        b.classList.add("active");
+      };
+    });
+
+    mainView.querySelectorAll("[data-wa]").forEach(b => {
+      b.onclick = () => {
+        document.getElementById("wAmount").value = b.dataset.wa;
+      };
+    });
+
+    document.getElementById("wBuySub").onclick = async () => {
+      try {
+        const res = await apiRequest("/api/wallet/buy-subscription", { method: "POST" });
+        showToast("✅ " + res.message);
+        await loadProfile();
+        renderWallet();
+      } catch (err) {
+        showToast("❌ " + err.message);
+      }
+    };
+
+    document.getElementById("wSendTopup").onclick = async () => {
+      const amount = Number(document.getElementById("wAmount").value || 0);
+      const note = document.getElementById("wNote").value.trim();
+      if (amount < 1000) {
+        showToast("⚠️ Kamida 1 000 so'm kiriting.");
+        return;
+      }
+      const btn = document.getElementById("wSendTopup");
+      btn.disabled = true;
+      try {
+        const res = await apiRequest("/api/wallet/topup", {
+          method: "POST",
+          body: JSON.stringify({ amount, method: chosenMethod, note })
+        });
+        showToast("✅ " + res.message);
+        renderWallet();
+      } catch (err) {
+        showToast("❌ " + err.message);
+        btn.disabled = false;
+      }
+    };
+  } catch (err) {
+    mainView.innerHTML = `<div class="card">Xatolik: ${esc(err.message)}</div>`;
+  }
+}
+
+let adminActiveTab = "tests";
+
 async function renderAdminPanel() {
   stopExamTimer();
   setBottomBarVisible(false);
   mainView.innerHTML = `<div class="empty-state">Admin panel yuklanmoqda...</div>`;
 
   try {
-    const data = await apiRequest("/api/admin/tests");
-    const tests = data.tests || [];
-    const stats = data.stats || {};
-    const statusMap = {
-      approved: { label: "✅ Tasdiqlangan", cls: "green" },
-      pending: { label: "⏳ Kutilmoqda", cls: "amber" },
-      draft: { label: "📝 Qoralama", cls: "red" }
-    };
-
-    mainView.innerHTML = `
-      <div class="test-card-head" style="margin-bottom:12px;">
+    const isSuper = Boolean(currentUser && currentUser.is_super_admin);
+    const tabsHtml = `
+      <div class="test-card-head" style="margin-bottom:10px;">
         <h2 style="margin:0;font-size:18px;">⚙️ Admin Boshqaruvi</h2>
         <div class="btn-row">
           <button class="btn btn-primary btn-sm" id="admNewTest">➕ Yangi test</button>
@@ -868,86 +1073,480 @@ async function renderAdminPanel() {
         </div>
       </div>
 
-      <div class="card">
-        <div class="badge-row" style="margin:0;">
-          <span class="badge">👥 ${stats.users || 0} foydalanuvchi</span>
-          <span class="badge green">✅ ${stats.tests_approved || 0} faol</span>
-          <span class="badge amber">⏳ ${stats.tests_pending || 0} kutilmoqda</span>
-          <span class="badge red">📝 ${stats.tests_draft || 0} qoralama</span>
-          <span class="badge neutral">📊 ${stats.attempts || 0} urinish</span>
-        </div>
+      <div class="tabs">
+        <button class="tab-btn ${adminActiveTab === "tests" ? "active" : ""}" data-atab="tests">📝 Testlar</button>
+        <button class="tab-btn ${adminActiveTab === "ads" ? "active" : ""}" data-atab="ads">📢 Reklama</button>
+        <button class="tab-btn ${adminActiveTab === "finance" ? "active" : ""}" data-atab="finance">💳 Balans & Obuna</button>
+        <button class="tab-btn ${adminActiveTab === "broadcast" ? "active" : ""}" data-atab="broadcast">📨 Xabar</button>
+        ${isSuper ? `<button class="tab-btn ${adminActiveTab === "admins" ? "active" : ""}" data-atab="admins">🛡 Adminlar</button>` : ""}
       </div>
+    `;
 
-      ${tests.map(t => {
-        const st = statusMap[t.status] || { label: t.status, cls: "neutral" };
-        return `
+    if (adminActiveTab === "tests") {
+      const data = await apiRequest("/api/admin/tests");
+      const tests = data.tests || [];
+      const stats = data.stats || {};
+      const statusMap = {
+        approved: { label: "✅ Tasdiqlangan", cls: "green" },
+        pending: { label: "⏳ Kutilmoqda", cls: "amber" },
+        draft: { label: "📝 Qoralama", cls: "red" }
+      };
+      mainView.innerHTML = tabsHtml + `
+        <div class="card">
+          <div class="badge-row" style="margin:0;">
+            <span class="badge">👥 ${stats.users || 0} foydalanuvchi</span>
+            <span class="badge green">✅ ${stats.tests_approved || 0} faol</span>
+            <span class="badge amber">⏳ ${stats.tests_pending || 0} kutilmoqda</span>
+            <span class="badge neutral">📊 ${stats.attempts || 0} urinish</span>
+          </div>
+        </div>
+        ${tests.map(t => {
+          const st = statusMap[t.status] || { label: t.status, cls: "neutral" };
+          const price = Number(t.price || 0);
+          return `
+            <div class="card">
+              <div class="test-card-head">
+                <div>
+                  <h3 class="test-title">#${t.id} ${esc(t.title)}</h3>
+                  <div style="font-size:12px;color:var(--hint);">
+                    Kod: <b>${esc(t.test_code || "—")}</b> • ${t.is_blanka ? "📄 Blanka" : `${t.question_count} savol`} • ⏱ ${t.duration_minutes} daq • ${price > 0 ? `💎 ${formatSum(price)}` : "🆓 Bepul"}
+                  </div>
+                  <div style="font-size:12px;color:var(--hint);">
+                    ${t.schedule_type === "timed"
+                      ? `⏱ Muddatli: ${esc(t.starts_at || "—")} → ${esc(t.ends_at || "—")} ${t.rasch_calculated ? "✅" : "⏳"}`
+                      : "♾ Doimiy"}
+                  </div>
+                </div>
+                <span class="badge ${st.cls}">${st.label}</span>
+              </div>
+              <div class="btn-row" style="margin-top:10px;">
+                ${t.status !== "approved" ? `<button class="btn btn-success btn-sm" data-adm-status="${t.id}:approved">✅ Tasdiqlash</button>` : ""}
+                ${t.status !== "draft" ? `<button class="btn btn-secondary btn-sm" data-adm-status="${t.id}:draft">📝 Qoralama</button>` : ""}
+                <button class="btn btn-primary btn-sm" data-adm-edit="${t.id}">✏️ Tahrirlash</button>
+                ${t.schedule_type === "timed" ? `<button class="btn btn-secondary btn-sm" data-adm-rasch="${t.id}">📊 Rasch</button>` : ""}
+                <button class="btn btn-danger btn-sm" data-adm-del="${t.id}">🗑 O'chirish</button>
+              </div>
+            </div>
+          `;
+        }).join("")}
+      `;
+
+      mainView.querySelectorAll("[data-adm-status]").forEach(b => {
+        b.onclick = async () => {
+          const [tid, st] = b.dataset.admStatus.split(":");
+          await apiRequest(`/api/admin/tests/${tid}`, { method: "PUT", body: JSON.stringify({ status: st }) });
+          showToast("✅ Holat yangilandi");
+          renderAdminPanel();
+        };
+      });
+      mainView.querySelectorAll("[data-adm-edit]").forEach(b => {
+        b.onclick = async () => {
+          const full = await apiRequest(`/api/admin/tests/${b.dataset.admEdit}`);
+          setBottomBarVisible(false);
+          renderTestBuilder(mainView, () => renderAdminPanel(), full);
+        };
+      });
+      mainView.querySelectorAll("[data-adm-rasch]").forEach(b => {
+        b.onclick = async () => {
+          try {
+            const r = await apiRequest(`/api/admin/tests/${b.dataset.admRasch}/calculate-rasch`, { method: "POST" });
+            showToast("✅ " + r.message);
+            renderAdminPanel();
+          } catch (err) {
+            showToast("❌ " + err.message);
+          }
+        };
+      });
+      mainView.querySelectorAll("[data-adm-del]").forEach(b => {
+        b.onclick = async () => {
+          await apiRequest(`/api/tests/${b.dataset.admDel}`, { method: "DELETE" });
+          showToast("🗑 Test o'chirildi");
+          renderAdminPanel();
+        };
+      });
+    } else if (adminActiveTab === "ads") {
+      const res = await apiRequest("/api/admin/ads");
+      const ads = res.ads || [];
+      mainView.innerHTML = tabsHtml + `
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:15px;">➕ Yangi reklama banneri (WebApp tepasiga)</h3>
+          <div class="field-group">
+            <label class="field-label">Sarlavha *</label>
+            <input id="adTitle" class="input" placeholder="Masalan: Yangi Tarix Mock marafoni!" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">Matn</label>
+            <textarea id="adBody" class="textarea" placeholder="Qisqa e'lon matni..."></textarea>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Rasm URL yoki fayldan yuklash</label>
+            <input id="adImageUrl" class="input" placeholder="https://... yoki pastdan yuklang" style="margin-bottom:6px;" />
+            <input type="file" id="adImageFile" accept="image/*" class="input" />
+          </div>
+          <div class="match-grid">
+            <div class="field-group">
+              <label class="field-label">Tugma matni</label>
+              <input id="adBtnText" class="input" placeholder="Ro'yxatdan o'tish" />
+            </div>
+            <div class="field-group">
+              <label class="field-label">Tugma havolasi</label>
+              <input id="adBtnUrl" class="input" placeholder="https://t.me/..." />
+            </div>
+          </div>
+          <div class="match-grid">
+            <div class="field-group">
+              <label class="field-label">Boshlanish vaqti (Toshkent)</label>
+              <input type="datetime-local" id="adStart" class="input" />
+            </div>
+            <div class="field-group">
+              <label class="field-label">Tugash vaqti (Toshkent)</label>
+              <input type="datetime-local" id="adEnd" class="input" />
+            </div>
+          </div>
+          <button class="btn btn-primary" id="adCreateBtn" style="width:100%;">📢 Reklamani joylash</button>
+        </div>
+
+        ${ads.map(a => `
           <div class="card">
             <div class="test-card-head">
               <div>
-                <h3 class="test-title">#${t.id} ${esc(t.title)}</h3>
+                <h3 class="test-title">${esc(a.title)}</h3>
                 <div style="font-size:12px;color:var(--hint);">
-                  Kod: <b>${esc(t.test_code || "—")}</b> • ${t.is_blanka ? "📄 Blanka" : `${t.question_count} savol`} • ⏱ ${t.duration_minutes} daq
-                </div>
-                <div style="font-size:12px;color:var(--hint);">
-                  ${t.schedule_type === "timed"
-                    ? `⏱ Muddatli (Rasch): ${esc(t.starts_at || "—")} → ${esc(t.ends_at || "—")} ${t.rasch_calculated ? "✅" : "⏳"}`
-                    : "♾ Doimiy (oddiy ball)"}
+                  ${esc(a.starts_at || "Darhol")} → ${esc(a.ends_at || "Cheksiz")}
                 </div>
               </div>
-              <span class="badge ${st.cls}">${st.label}</span>
+              <span class="badge ${a.currently_visible ? "green" : "neutral"}">
+                ${a.currently_visible ? "🟢 Hozir ko'rinmoqda" : "⏸ Ko'rinmayapti"}
+              </span>
             </div>
-
-            <div class="btn-row" style="margin-top:10px;">
-              ${t.status !== "approved" ? `<button class="btn btn-success btn-sm" data-adm-status="${t.id}:approved">✅ Tasdiqlash</button>` : ""}
-              ${t.status !== "draft" ? `<button class="btn btn-secondary btn-sm" data-adm-status="${t.id}:draft">📝 Qoralama</button>` : ""}
-              <button class="btn btn-primary btn-sm" data-adm-edit="${t.id}">✏️ Tahrirlash</button>
-              ${t.schedule_type === "timed" ? `<button class="btn btn-secondary btn-sm" data-adm-rasch="${t.id}">📊 Rasch hisoblash</button>` : ""}
-              <button class="btn btn-danger btn-sm" data-adm-del="${t.id}">🗑 O'chirish</button>
+            ${a.body ? `<p style="font-size:13px;color:var(--hint);margin:6px 0;">${esc(a.body)}</p>` : ""}
+            <div class="btn-row" style="margin-top:8px;">
+              <button class="btn btn-secondary btn-sm" data-ad-toggle="${a.id}:${a.is_active ? 0 : 1}">
+                ${a.is_active ? "⏸ O'chirib turish" : "▶️ Yoqish"}
+              </button>
+              <button class="btn btn-danger btn-sm" data-ad-del="${a.id}">🗑 O'chirish</button>
             </div>
           </div>
-        `;
-      }).join("")}
-    `;
+        `).join("")}
+      `;
 
-    document.getElementById("admHome").onclick = renderHome;
-    document.getElementById("admNewTest").onclick = openBuilderFlow;
-
-    mainView.querySelectorAll("[data-adm-status]").forEach(b => {
-      b.onclick = async () => {
-        const [tid, st] = b.dataset.admStatus.split(":");
-        await apiRequest(`/api/admin/tests/${tid}`, {
-          method: "PUT",
-          body: JSON.stringify({ status: st })
-        });
-        showToast("✅ Holat yangilandi");
-        renderAdminPanel();
-      };
-    });
-
-    mainView.querySelectorAll("[data-adm-edit]").forEach(b => {
-      b.onclick = async () => {
-        const full = await apiRequest(`/api/admin/tests/${b.dataset.admEdit}`);
-        setBottomBarVisible(false);
-        renderTestBuilder(mainView, () => renderAdminPanel(), full);
-      };
-    });
-
-    mainView.querySelectorAll("[data-adm-rasch]").forEach(b => {
-      b.onclick = async () => {
+      document.getElementById("adImageFile").onchange = async e => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        const fd = new FormData();
+        fd.append("file", f);
         try {
-          const r = await apiRequest(`/api/admin/tests/${b.dataset.admRasch}/calculate-rasch`, { method: "POST" });
+          const up = await apiRequest("/api/upload-image", { method: "POST", body: fd });
+          document.getElementById("adImageUrl").value = up.url;
+          showToast("✅ Rasm yuklandi");
+        } catch (err) {
+          showToast("❌ " + err.message);
+        }
+      };
+
+      document.getElementById("adCreateBtn").onclick = async () => {
+        const title = document.getElementById("adTitle").value.trim();
+        if (title.length < 2) {
+          showToast("⚠️ Sarlavha kiriting");
+          return;
+        }
+        try {
+          await apiRequest("/api/admin/ads", {
+            method: "POST",
+            body: JSON.stringify({
+              title,
+              body: document.getElementById("adBody").value.trim(),
+              image_url: document.getElementById("adImageUrl").value.trim(),
+              button_text: document.getElementById("adBtnText").value.trim(),
+              button_url: document.getElementById("adBtnUrl").value.trim(),
+              starts_at: document.getElementById("adStart").value,
+              ends_at: document.getElementById("adEnd").value,
+              is_active: 1
+            })
+          });
+          showToast("✅ Reklama saqlandi!");
+          renderAdminPanel();
+        } catch (err) {
+          showToast("❌ " + err.message);
+        }
+      };
+
+      const adMap = Object.fromEntries(ads.map(x => [x.id, x]));
+      mainView.querySelectorAll("[data-ad-toggle]").forEach(b => {
+        b.onclick = async () => {
+          const [id, nextActive] = b.dataset.adToggle.split(":").map(Number);
+          const a = adMap[id];
+          await apiRequest(`/api/admin/ads/${id}`, {
+            method: "PUT",
+            body: JSON.stringify({
+              title: a.title,
+              body: a.body,
+              image_url: a.image_url,
+              button_text: a.button_text,
+              button_url: a.button_url,
+              starts_at: a.starts_at,
+              ends_at: a.ends_at,
+              is_active: nextActive
+            })
+          });
+          renderAdminPanel();
+        };
+      });
+      mainView.querySelectorAll("[data-ad-del]").forEach(b => {
+        b.onclick = async () => {
+          await apiRequest(`/api/admin/ads/${b.dataset.adDel}`, { method: "DELETE" });
+          showToast("🗑 Reklama o'chirildi");
+          renderAdminPanel();
+        };
+      });
+    } else if (adminActiveTab === "finance") {
+      const res = await apiRequest("/api/admin/topups?status=pending");
+      const topups = res.topups || [];
+      const st = res.settings || { sub_price: 30000, sub_days: 30 };
+      mainView.innerHTML = tabsHtml + `
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:15px;">💎 Obuna sozlamalari</h3>
+          <div class="match-grid">
+            <div class="field-group">
+              <label class="field-label">Obuna narxi (so'm)</label>
+              <input type="number" id="setSubPrice" class="input" value="${st.sub_price}" />
+            </div>
+            <div class="field-group">
+              <label class="field-label">Muddat (kun)</label>
+              <input type="number" id="setSubDays" class="input" value="${st.sub_days}" />
+            </div>
+          </div>
+          <button class="btn btn-primary btn-sm" id="saveSetBtn">💾 Saqlash</button>
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:15px;">💰 Qo'lda balans o'zgartirish</h3>
+          <div class="match-grid">
+            <div class="field-group">
+              <label class="field-label">Foydalanuvchi Telegram ID</label>
+              <input type="number" id="balUid" class="input" placeholder="2122907163" />
+            </div>
+            <div class="field-group">
+              <label class="field-label">Summa (+ yoki - so'm)</label>
+              <input type="number" id="balDelta" class="input" placeholder="30000" />
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Sabab / izoh</label>
+            <input id="balReason" class="input" placeholder="Karta orqali to'lov..." />
+          </div>
+          <button class="btn btn-success btn-sm" id="balApplyBtn">✅ Balansni yangilash</button>
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:15px;">💳 Kutilayotgan to'lov so'rovlari (${topups.length})</h3>
+          ${!topups.length ? `<div class="empty-state" style="padding:14px 0;">Yangi so'rovlar yo'q.</div>` : topups.map(r => `
+            <div style="padding:10px 0;border-bottom:1px solid var(--border);">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <div>
+                  <b>#${r.id} ${esc(r.full_name)}</b> (<code>${r.user_id}</code>)
+                  <div style="font-size:12px;color:var(--hint);">${esc(r.method)} ${r.note ? "• " + esc(r.note) : ""}</div>
+                </div>
+                <span class="badge amber">${formatSum(r.amount)}</span>
+              </div>
+              <div class="btn-row" style="margin-top:8px;">
+                <button class="btn btn-success btn-sm" data-topup-ok="${r.id}">✅ Tasdiqlash</button>
+                <button class="btn btn-danger btn-sm" data-topup-no="${r.id}">❌ Rad etish</button>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+
+      document.getElementById("saveSetBtn").onclick = async () => {
+        await apiRequest("/api/admin/settings", {
+          method: "PUT",
+          body: JSON.stringify({
+            sub_price: Number(document.getElementById("setSubPrice").value || 0),
+            sub_days: Number(document.getElementById("setSubDays").value || 30)
+          })
+        });
+        showToast("✅ Obuna sozlamalari saqlandi");
+        loadProfile();
+      };
+
+      document.getElementById("balApplyBtn").onclick = async () => {
+        const uid = Number(document.getElementById("balUid").value || 0);
+        const delta = Number(document.getElementById("balDelta").value || 0);
+        const reason = document.getElementById("balReason").value.trim();
+        if (!uid || !delta) {
+          showToast("⚠️ ID va summani kiriting");
+          return;
+        }
+        try {
+          const r = await apiRequest("/api/admin/balance", {
+            method: "POST",
+            body: JSON.stringify({ user_id: uid, delta, reason })
+          });
           showToast("✅ " + r.message);
           renderAdminPanel();
         } catch (err) {
           showToast("❌ " + err.message);
         }
       };
-    });
 
-    mainView.querySelectorAll("[data-adm-del]").forEach(b => {
-      b.onclick = async () => {
-        await apiRequest(`/api/tests/${b.dataset.admDel}`, { method: "DELETE" });
-        showToast("🗑 Test o'chirildi");
+      mainView.querySelectorAll("[data-topup-ok]").forEach(b => {
+        b.onclick = async () => {
+          await apiRequest(`/api/admin/topups/${b.dataset.topupOk}/resolve`, {
+            method: "POST",
+            body: JSON.stringify({ approve: true })
+          });
+          showToast("✅ Tasdiqlandi!");
+          renderAdminPanel();
+        };
+      });
+      mainView.querySelectorAll("[data-topup-no]").forEach(b => {
+        b.onclick = async () => {
+          await apiRequest(`/api/admin/topups/${b.dataset.topupNo}/resolve`, {
+            method: "POST",
+            body: JSON.stringify({ approve: false })
+          });
+          showToast("❌ Rad etildi");
+          renderAdminPanel();
+        };
+      });
+    } else if (adminActiveTab === "broadcast") {
+      mainView.innerHTML = tabsHtml + `
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:15px;">📨 Barcha bot foydalanuvchilariga xabar yuborish</h3>
+          <div class="field-group">
+            <label class="field-label">Xabar matni *</label>
+            <textarea id="bcText" class="textarea" style="min-height:110px;" placeholder="Assalomu alaykum! Yangi Mock testimiz boshlandi..."></textarea>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Rasm (ixtiyoriy — yuklash yoki URL)</label>
+            <input id="bcImageUrl" class="input" placeholder="https://... yoki pastdan yuklang" style="margin-bottom:6px;" />
+            <input type="file" id="bcImageFile" accept="image/*" class="input" />
+          </div>
+          <div class="match-grid">
+            <div class="field-group">
+              <label class="field-label">Tugma matni (ixtiyoriy)</label>
+              <input id="bcBtnText" class="input" placeholder="Testga o'tish" />
+            </div>
+            <div class="field-group">
+              <label class="field-label">Tugma havolasi (ixtiyoriy)</label>
+              <input id="bcBtnUrl" class="input" placeholder="https://t.me/..." />
+            </div>
+          </div>
+          <button class="btn btn-primary" id="bcSendBtn" style="width:100%;">📤 Barchaga yuborish</button>
+        </div>
+      `;
+
+      document.getElementById("bcImageFile").onchange = async e => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        const fd = new FormData();
+        fd.append("file", f);
+        try {
+          const up = await apiRequest("/api/upload-image", { method: "POST", body: fd });
+          document.getElementById("bcImageUrl").value = up.url;
+          showToast("✅ Rasm yuklandi");
+        } catch (err) {
+          showToast("❌ " + err.message);
+        }
+      };
+
+      document.getElementById("bcSendBtn").onclick = async () => {
+        const text = document.getElementById("bcText").value.trim();
+        if (!text) {
+          showToast("⚠️ Xabar matnini yozing");
+          return;
+        }
+        const btn = document.getElementById("bcSendBtn");
+        btn.disabled = true;
+        btn.textContent = "Yuborilmoqda...";
+        try {
+          const r = await apiRequest("/api/admin/broadcast", {
+            method: "POST",
+            body: JSON.stringify({
+              text,
+              image_url: document.getElementById("bcImageUrl").value.trim(),
+              button_text: document.getElementById("bcBtnText").value.trim(),
+              button_url: document.getElementById("bcBtnUrl").value.trim()
+            })
+          });
+          showToast(`✅ ${r.message} (Xato: ${r.failed})`);
+          document.getElementById("bcText").value = "";
+        } catch (err) {
+          showToast("❌ " + err.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "📤 Barchaga yuborish";
+        }
+      };
+    } else if (adminActiveTab === "admins") {
+      const res = await apiRequest("/api/admin/admins");
+      const admins = res.admins || [];
+      mainView.innerHTML = tabsHtml + `
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:15px;">➕ Yangi admin qo'shish</h3>
+          <div class="match-grid">
+            <div class="field-group">
+              <label class="field-label">Telegram ID *</label>
+              <input type="number" id="newAdmId" class="input" placeholder="Masalan: 123456789" />
+            </div>
+            <div class="field-group">
+              <label class="field-label">Izoh / ismi</label>
+              <input id="newAdmLabel" class="input" placeholder="Ustoz / Moderator" />
+            </div>
+          </div>
+          <button class="btn btn-primary btn-sm" id="addAdmBtn">🛡 Admin qo'shish</button>
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:15px;">👥 Adminlar ro'yxati</h3>
+          ${admins.map(a => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);gap:8px;">
+              <div>
+                <div style="font-weight:700;font-size:14px;">${a.is_super_admin ? "👑" : "🛡"} ${esc(a.full_name || String(a.user_id))}</div>
+                <div style="font-size:11px;color:var(--hint);">ID: <code>${a.user_id}</code> ${a.label ? "• " + esc(a.label) : ""}</div>
+              </div>
+              ${a.is_super_admin
+                ? `<span class="badge green">Asosiy admin</span>`
+                : `<button class="btn btn-danger btn-sm" data-adm-remove="${a.user_id}">🗑 Olib tashlash</button>`}
+            </div>
+          `).join("")}
+        </div>
+      `;
+
+      document.getElementById("addAdmBtn").onclick = async () => {
+        const uid = Number(document.getElementById("newAdmId").value || 0);
+        const label = document.getElementById("newAdmLabel").value.trim();
+        if (!uid) {
+          showToast("⚠️ Telegram ID kiriting");
+          return;
+        }
+        try {
+          await apiRequest("/api/admin/admins", {
+            method: "POST",
+            body: JSON.stringify({ user_id: uid, label })
+          });
+          showToast("✅ Admin qo'shildi");
+          renderAdminPanel();
+        } catch (err) {
+          showToast("❌ " + err.message);
+        }
+      };
+
+      mainView.querySelectorAll("[data-adm-remove]").forEach(b => {
+        b.onclick = async () => {
+          await apiRequest(`/api/admin/admins/${b.dataset.admRemove}`, { method: "DELETE" });
+          showToast("🗑 Admin huquqi olindi");
+          renderAdminPanel();
+        };
+      });
+    }
+
+    document.getElementById("admHome").onclick = renderHome;
+    document.getElementById("admNewTest").onclick = openBuilderFlow;
+    mainView.querySelectorAll("[data-atab]").forEach(btn => {
+      btn.onclick = () => {
+        adminActiveTab = btn.dataset.atab;
         renderAdminPanel();
       };
     });
@@ -970,6 +1569,7 @@ function openBuilderFlow() {
 }
 
 document.getElementById("goHomeBtn").onclick = renderHome;
+document.getElementById("btnWallet").onclick = renderWallet;
 document.getElementById("btnLeaderboard").onclick = renderGlobalLeaderboard;
 document.getElementById("btnMyTests").onclick = renderMyTests;
 document.getElementById("btnHistory").onclick = renderHistory;

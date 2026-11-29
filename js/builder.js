@@ -25,6 +25,7 @@ function renderTestBuilder(rootEl, onDone, existingData = null) {
     scheduleType: isEditing ? (existingData.test.schedule_type || "permanent") : "permanent",
     startsAt: isEditing ? (existingData.test.starts_at || "") : "",
     endsAt: isEditing ? (existingData.test.ends_at || "") : "",
+    price: isEditing ? Number(existingData.test.price || 0) : 0,
     status: isEditing ? (existingData.test.status || "approved") : "approved",
     creationMethod: "manual",
     questions: isEditing ? JSON.parse(JSON.stringify(existingData.questions || [])) : [],
@@ -222,6 +223,14 @@ function renderTestBuilder(rootEl, onDone, existingData = null) {
           </div>
         </div>
 
+        <div class="field-group">
+          <label class="field-label">Test narxi (so'm — 0 bo'lsa bepul; obunachilar uchun doim bepul)</label>
+          <div class="duration-chips">
+            ${[0, 5000, 10000, 15000].map(p => `<button type="button" class="chip ${Number(state.price) === p ? "active" : ""}" data-price="${p}">${p === 0 ? "🆓 Bepul" : `${p.toLocaleString("uz-UZ")} so'm`}</button>`).join("")}
+            <input type="number" min="0" step="500" id="bPrice" class="input" style="width:120px;padding:6px 10px;" value="${state.price}" />
+          </div>
+        </div>
+
         <div class="card" style="background:color-mix(in srgb,var(--bg) 50%,var(--bg-sec));margin-top:8px;">
           <div class="field-group">
             <label class="field-label">Rejim (Doimiy yoki Muddatli — Xalqaro Rasch)</label>
@@ -304,6 +313,7 @@ function renderTestBuilder(rootEl, onDone, existingData = null) {
       state.testCode = rootEl.querySelector("#bCode")?.value || "";
       state.startsAt = rootEl.querySelector("#bStartsAt")?.value || "";
       state.endsAt = rootEl.querySelector("#bEndsAt")?.value || "";
+      state.price = Math.max(0, Number(rootEl.querySelector("#bPrice")?.value || 0) || 0);
       const statusEl = rootEl.querySelector("#bStatusSelect");
       if (statusEl) state.status = statusEl.value;
     }
@@ -356,6 +366,19 @@ function renderTestBuilder(rootEl, onDone, existingData = null) {
 
     rootEl.querySelector("#bDurCustom").oninput = e => {
       state.durationMinutes = Number(e.target.value) || 30;
+    };
+
+    rootEl.querySelectorAll("[data-price]").forEach(btn => {
+      btn.onclick = () => {
+        state.price = Number(btn.dataset.price) || 0;
+        rootEl.querySelector("#bPrice").value = state.price;
+        rootEl.querySelectorAll("[data-price]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+      };
+    });
+
+    rootEl.querySelector("#bPrice").oninput = e => {
+      state.price = Math.max(0, Number(e.target.value) || 0);
     };
 
     rootEl.querySelectorAll("[data-method]").forEach(btn => {
@@ -536,6 +559,7 @@ function renderTestBuilder(rootEl, onDone, existingData = null) {
               schedule_type: state.scheduleType,
               starts_at: state.startsAt || null,
               ends_at: state.endsAt || null,
+              price: Number(state.price || 0),
               questions: state.questions
             })
           });
@@ -554,6 +578,7 @@ function renderTestBuilder(rootEl, onDone, existingData = null) {
               schedule_type: state.scheduleType,
               starts_at: state.startsAt || null,
               ends_at: state.endsAt || null,
+              price: Number(state.price || 0),
               questions: state.questions
             })
           });
@@ -1142,6 +1167,7 @@ function renderTestBuilder(rootEl, onDone, existingData = null) {
               schedule_type: state.scheduleType,
               starts_at: state.startsAt || null,
               ends_at: state.endsAt || null,
+              price: Number(state.price || 0),
               questions: state.questions
             })
           });
@@ -1160,6 +1186,7 @@ function renderTestBuilder(rootEl, onDone, existingData = null) {
               schedule_type: state.scheduleType,
               starts_at: state.startsAt || null,
               ends_at: state.endsAt || null,
+              price: Number(state.price || 0),
               questions: state.questions
             })
           });

@@ -31,6 +31,12 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+html, body {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
 body {
   margin: 0;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -41,12 +47,15 @@ body {
 }
 
 .app-shell {
+  width: 100%;
   max-width: 760px;
+  min-width: 0;
   margin: 0 auto;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
   padding-bottom: 92px;
+  overflow-x: hidden;
 }
 
 .topbar {
@@ -56,27 +65,36 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 12px 16px;
+  gap: 8px;
+  padding: 10px 12px;
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border);
+  width: 100%;
+  min-width: 0;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   cursor: pointer;
+  min-width: 0;
+  flex: 1;
+}
+
+.brand-text {
+  min-width: 0;
 }
 
 .brand-logo {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 11px;
   display: grid;
   place-items: center;
-  font-size: 20px;
+  font-size: 18px;
   background: linear-gradient(135deg, var(--accent), #6366f1);
   color: #fff;
   box-shadow: 0 6px 16px rgba(59, 130, 246, 0.35);
@@ -84,14 +102,15 @@ body {
 
 .brand-title {
   font-weight: 800;
-  font-size: 16px;
+  font-size: 15px;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .brand-sub {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--hint);
-  max-width: 170px;
+  max-width: 135px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -99,7 +118,8 @@ body {
 
 .topbar-actions {
   display: flex;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .icon-pill {
@@ -107,7 +127,7 @@ body {
   background: var(--bg-sec);
   color: var(--text);
   border-radius: 999px;
-  padding: 7px 12px;
+  padding: 7px 10px;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -122,36 +142,57 @@ body {
 }
 
 .main-content {
-  padding: 16px;
+  padding: 14px 12px;
   flex: 1;
+  width: 100%;
+  min-width: 0;
 }
 
-/* Hero & Filters */
-.hero-banner {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, var(--bg-sec)), color-mix(in srgb, #6366f1 14%, var(--bg-sec)));
-  border: 1px solid var(--border);
+/* Timed Ad Banner */
+.ad-banner-card {
   border-radius: var(--radius);
-  padding: 18px;
-  margin-bottom: 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, var(--bg-sec)), color-mix(in srgb, #8b5cf6 16%, var(--bg-sec)));
+  overflow: hidden;
+  margin-bottom: 14px;
   box-shadow: var(--shadow);
 }
 
-.hero-banner h1 {
+.ad-banner-img {
+  width: 100%;
+  max-height: 200px;
+  object-fit: cover;
+  display: block;
+}
+
+.ad-banner-body {
+  padding: 14px 16px;
+}
+
+.ad-banner-title {
   margin: 0 0 4px;
-  font-size: 20px;
+  font-size: 16px;
   font-weight: 800;
 }
 
-.hero-banner p {
-  margin: 0;
+.ad-banner-text {
+  margin: 0 0 10px;
   font-size: 13px;
   color: var(--hint);
+  white-space: pre-line;
 }
 
 .search-row {
   display: flex;
   gap: 8px;
   margin-bottom: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.search-row .input {
+  flex: 1;
+  min-width: 0;
 }
 
 .input, .select, .textarea {
@@ -207,9 +248,11 @@ body {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px;
+  padding: 14px;
   margin-bottom: 12px;
   box-shadow: var(--shadow);
+  width: 100%;
+  min-width: 0;
 }
 
 .test-card-head {
@@ -217,12 +260,19 @@ body {
   justify-content: space-between;
   align-items: flex-start;
   gap: 10px;
+  min-width: 0;
+}
+
+.test-card-head > div {
+  min-width: 0;
+  flex: 1;
 }
 
 .test-title {
-  margin: 0 0 6px;
-  font-size: 16px;
+  margin: 0 0 4px;
+  font-size: 15px;
   font-weight: 700;
+  word-break: break-word;
 }
 
 .badge-row {
@@ -786,8 +836,9 @@ body {
 .grade-Cplus, .grade-C { background: rgba(245, 158, 11, 0.18); color: #f59e0b; }
 .grade-none { background: rgba(148, 163, 184, 0.16); color: var(--hint); }
 
-@media (max-width: 560px) {
+@media (max-width: 600px) {
   .icon-pill span { display: none; }
+  .icon-pill { padding: 7px 9px; }
 }
 
 /* Blanka Answer Sheet */
